@@ -475,5 +475,23 @@ S級特選 9車立て 発走14:16
   check(t[0].list[0].key === '1-2-3' && t[1].list[0].key === '1-3-2' && t[2].list[0].key === '7-6-4', 'オッズが無くても、AIの確率から出した目安の倍率で本命・中穴・穴に分ける');
 }
 
+// ---------- 予想を3Dで再生 (シアター) ----------
+{
+  const { simulateReplay, buildCaptions, makeTrack, laneToW } = await import('./theater.js');
+  const { toRaceSetup } = await import('./race-data.js');
+  const { normalizeRaceSetup } = await import('./race-plan.js');
+  const setup = JSON.parse(JSON.stringify(normalizeRaceSetup(toRaceSetup(SAMPLE_RACE_DATA))));
+  const rec = simulateReplay(setup);
+  const last = rec.frames[rec.frames.length - 1];
+  check(rec.frames.length > 1000 && rec.ranking.length === Object.keys(setup.riders).length && last.r.every(r => r[4] === 1),
+    '予想の1回をまるごと先に走らせ、1秒30コマで記録する (ゴールまで)', `${rec.frames.length}コマ・${rec.ranking.length}人ゴール`);
+  const caps = buildCaptions(rec, setup, rec.frames.find(f => f.rem / rec.lapScale <= 900).t);
+  check(caps.some(c => /打鐘/.test(c.text)) && caps.some(c => /最終バック|最終ホーム/.test(c.text)) && caps.some(c => /1着/.test(c.text)) && caps.every((c, i) => i === 0 || c.t - caps[i - 1].t >= 1.59 || caps[i - 1].hold === 99),
+    '実況テロップ: 打鐘・最終周・ゴールの着順が入り、詰まりすぎない (1.6秒以上あける)', caps.slice(0, 4).map(c => c.text.replace('\n', ' ')).join(' / '));
+  const tr = makeTrack(400);
+  const a = tr.at(0, laneToW(-18)), b = tr.at(400, laneToW(-18)), c = tr.at(tr.S + tr.C / 2 - tr.phase, laneToW(30));
+  check(Math.hypot(a.x - b.x, a.z - b.z) < 1e-6 && c.bank > 0.5 && tr.at(tr.S / 2 - tr.phase, 3).bank < 0.16 && c.y > 0, '3Dのバンク: 1周で元の位置に戻り、コーナーは30°・直線はゆるく傾く');
+}
+
 console.log(failures ? `\n${failures}件 失敗` : '\nすべて合格');
 process.exit(failures ? 1 : 0);

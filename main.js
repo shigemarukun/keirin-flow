@@ -37,6 +37,9 @@ window.addEventListener('DOMContentLoaded',()=>{
  };
  // 予想を3Dで再生する (シアター)。seed: AIが走らせた未来のその1回
  const openTheaterFor=async(seed=null)=>{
+  // iPhoneは「押した瞬間」に音と読み上げを許可しておかないと鳴らない
+  let audioCtx=null;try{const C=window.AudioContext||window.webkitAudioContext;if(C){audioCtx=new C();audioCtx.resume?.();}}catch{audioCtx=null;}
+  try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;window.speechSynthesis?.speak(u);}catch{}
   const loading=document.createElement('div');loading.className='th-loading';loading.textContent='レースを準備しています…';document.body.appendChild(loading);
   try{
    const {openTheater}=await import('./theater.js');
@@ -44,7 +47,7 @@ window.addEventListener('DOMContentLoaded',()=>{
    const sc=st.forecast?.scenarios?.[st.sel??0];
    const bt=st.bets?.types?.[st.betType];
    const setup=seed==null?baseSetup:withCondition(baseSetup,seed).setup;
-   await openTheater({setup,extra:{scenario:sc?`${sc.label}: ${sc.theme??''}`.replace(/\s+$/,''):'',bets:bt?`${bt.label} ${formationText(bt.tickets.map(t=>t.key),st.betType,Object.keys(baseSetup.riders).map(Number))}`:''}});
+   await openTheater({setup,audioCtx,extra:{scenario:sc?`${sc.label}: ${sc.theme??''}`.replace(/\s+$/,''):'',bets:bt?`${bt.label} ${formationText(bt.tickets.map(t=>t.key),st.betType,Object.keys(baseSetup.riders).map(Number))}`:''}});
   }catch(err){console.error(err);watchRace(seed);}
   finally{loading.remove();}
  };

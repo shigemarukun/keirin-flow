@@ -118,7 +118,8 @@ export function buildCaptions(rec, setup, startT) {
         : ph === '最終バック' ? `最終バック！ 先頭は${nm(head)}`
         : ph === '4コーナー' ? `4コーナー！ ${nm(o[0])}・${nm(o[1])}・${nm(o[2])}`
         : '直線勝負！';
-      out.push({ t: fr[i].t, text, prio: 2, tag: ph });
+      const say = ph === '打鐘' ? `さあ打鐘！ 先頭は${nm(head)}！` : ph === '最終ホーム' ? `最終ホーム！ 先頭は${nm(head)}！` : ph === '最終バック' ? `最終バック！ 先頭は${nm(head)}！` : ph === '直線' ? '直線勝負！' : text;
+      out.push({ t: fr[i].t, text, say, prio: 2, tag: ph });
       pi++;
     }
   }
@@ -142,8 +143,10 @@ export function buildCaptions(rec, setup, startT) {
   // ゴール
   if (rec.ranking.length >= 1) {
     const [a, b, c] = rec.ranking;
-    out.push({ t: a.t + 0.05, text: `${nm(a.n)}、1着でゴール！${rec.kimarite ? ` (${rec.kimarite})` : ''}`, prio: 4, hold: 2.4 });
-    if (b && c) out.push({ t: a.t + 2.5, text: `1着 ${nm(a.n)}\n2着 ${nm(b.n)}　3着 ${nm(c.n)}`, prio: 4, hold: 99 });
+    const close = b && b.t - a.t < 0.08;
+    if (b && b.t - a.t < 0.03) out.push({ t: a.t + 0.02, text: '並んでゴール！ 写真判定…！', say: '並んでゴール！ 写真判定！', prio: 4.5, hold: 1.4 });
+    out.push({ t: a.t + (b && b.t - a.t < 0.03 ? 1.7 : 0.05), text: `${nm(a.n)}、1着でゴール！${rec.kimarite ? ` (${rec.kimarite})` : ''}`, say: close ? `${nm(a.n)}か！ ${nm(b.n)}か！ わずかに${nm(a.n)}！` : `${nm(a.n)}、1着でゴール！`, prio: 4, hold: 2.4 });
+    if (b && c) out.push({ t: a.t + 2.6, text: `1着 ${nm(a.n)}\n2着 ${nm(b.n)}　3着 ${nm(c.n)}`, say: `1着は${nm(a.n)}。2着${nm(b.n)}、3着${nm(c.n)}。`, prio: 4, hold: 99 });
   }
   out.sort((x, y) => x.t - y.t);
   // 詰まりすぎないように: 1.6秒以内に続くものは、優先度の高い方だけ
@@ -177,16 +180,28 @@ function makeRider(THREE, color, num, pacer = false) {
   for (const z of [-0.5, 0.5]) {
     const w = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.03, 6, 18), black);
     w.rotation.y = Math.PI / 2; w.position.set(0, 0.34, z); g.add(w);
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.31, 14), mat(z < 0 ? '#374151' : '#4b5563'));
-    disc.rotation.y = Math.PI / 2; disc.position.set(0, 0.34, z); g.add(disc);
+    // スポーク (細い線を数本)
+    for (let k = 0; k < 8; k++) {
+      const sp = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.62, 0.008), metal);
+      sp.position.set(0, 0.34, z); sp.rotation.x = k * Math.PI / 8; g.add(sp);
+    }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.08, 8), metal);
+    hub.rotation.z = Math.PI / 2; hub.position.set(0, 0.34, z); g.add(hub);
   }
+  // 足もとの影
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 16), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.28, depthWrite: false }));
+  shadow.rotation.x = -Math.PI / 2; shadow.scale.set(0.45, 1.5, 1); shadow.position.set(0, 0.02, 0); g.add(shadow);
   const bb = V(0, 0.32, 0), seat = V(0, 0.86, -0.18), bars = V(0, 0.9, 0.42), rear = V(0, 0.34, -0.5), front = V(0, 0.34, 0.5);
   for (const [a, b] of [[rear, bb], [bb, seat], [seat, bars], [bb, bars], [bars, front], [rear, seat]]) g.add(cyl(a, b, 0.022, pacer ? metal : jersey));
+  // 上半身はまとめて動かす (立ちこぎで持ち上がる・揺れる)
+  const upper = new THREE.Group(); g.add(upper);
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.62), jersey);
-  torso.position.set(0, 1.13, 0.08); torso.rotation.x = 0.32; g.add(torso);
+  torso.position.set(0, 1.13, 0.08); torso.rotation.x = 0.32; upper.add(torso);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), jersey);
-  head.position.set(0, 1.27, 0.46); head.scale.set(1, 0.9, 1.25); g.add(head);
-  for (const s of [-1, 1]) g.add(cyl(V(0.16 * s, 1.2, 0.3), V(0.17 * s, 0.93, 0.46), 0.04, skin));
+  head.position.set(0, 1.27, 0.46); head.scale.set(1, 0.9, 1.25); upper.add(head);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.08), black);
+  visor.position.set(0, 1.24, 0.6); upper.add(visor);
+  for (const s of [-1, 1]) { upper.add(cyl(V(0.16 * s, 1.2, 0.3), V(0.17 * s, 1.03, 0.4), 0.04, jersey)); upper.add(cyl(V(0.17 * s, 1.03, 0.4), V(0.17 * s, 0.93, 0.46), 0.035, skin)); }
   const hips = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.24), black);
   hips.position.set(0, 0.98, -0.16); g.add(hips);
   // 脚 (ペダルを回す)
@@ -203,7 +218,7 @@ function makeRider(THREE, color, num, pacer = false) {
     x.fillStyle = '#111'; x.font = `900 52px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(num), 32, 36);
     const back = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c) }));
     back.position.set(0, 1.26, -0.2); back.rotation.x = -Math.PI / 2 + 0.32 + Math.PI; back.rotation.z = Math.PI;
-    g.add(back);
+    upper.add(back);
   }
   // 頭の上の車番マーク (遠くからでも誰か分かるように)
   const bc = document.createElement('canvas'); bc.width = bc.height = 64;
@@ -214,7 +229,7 @@ function makeRider(THREE, color, num, pacer = false) {
   bx.fillText(pacer ? '誘導' : String(num), 32, 35);
   const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(bc), depthTest: false }));
   badge.scale.set(0.75, 0.75, 1); badge.position.set(0, 2.05, 0); badge.renderOrder = 10; g.add(badge);
-  return { g, legs };
+  return { g, legs, upper };
 }
 // ペダルの角度から、腰・膝・足の位置を決める (2本の骨の簡単な計算)
 function poseLegs(THREE, rider, crank) {
@@ -238,7 +253,7 @@ function poseLegs(THREE, rider, crank) {
 }
 
 // ---------------------------------------------------------------- シアター本体
-export async function openTheater({ setup, extra = {} }) {
+export async function openTheater({ setup, extra = {}, audioCtx = null }) {
   const THREE = await import('./vendor/three.module.min.js');
   const rec = simulateReplay(setup);
   const names = setup?.meta?.names ?? {};
@@ -263,8 +278,9 @@ export async function openTheater({ setup, extra = {} }) {
       <button type="button" class="th-btn th-play" aria-label="一時停止">❚❚</button>
       <button type="button" class="th-btn th-restart" aria-label="最初から">↺</button>
       <button type="button" class="th-btn th-speed">1x</button>
-      <button type="button" class="th-btn th-from">見どころから</button>
-      <button type="button" class="th-btn th-rec">● 録画</button>
+      <button type="button" class="th-btn th-from">見どころ</button>
+      <button type="button" class="th-btn th-voice" aria-pressed="true" aria-label="実況と音">🔊</button>
+      <button type="button" class="th-btn th-rec">●録画</button>
     </div>
     <p class="th-msg" role="status"></p>`;
   document.body.appendChild(root);
@@ -282,7 +298,7 @@ export async function openTheater({ setup, extra = {} }) {
   scene.fog = new THREE.Fog('#b9d3ea', 120, 340);
   scene.add(new THREE.HemisphereLight('#ffffff', '#6b8e5a', 1.15));
   const sun = new THREE.DirectionalLight('#fff7e6', 1.1); sun.position.set(60, 120, 40); scene.add(sun);
-  const camera = new THREE.PerspectiveCamera(38, W / VIEW.h, 0.5, 600);
+  const camera = new THREE.PerspectiveCamera(40, W / VIEW.h, 0.5, 700);
   // 地面
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ color: '#4f7d3a' }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05; scene.add(ground);
@@ -328,13 +344,36 @@ export async function openTheater({ setup, extra = {} }) {
     }
     const roof = new THREE.Mesh(new THREE.BoxGeometry(track.S * 1.3, 0.5, 20), new THREE.MeshLambertMaterial({ color: '#1e3a8a' }));
     roof.position.set(0, 12, p.z + 8); scene.add(roof);
+    // 観客 (色の粒) をスタンドに
+    const fans = new THREE.InstancedMesh(new THREE.BoxGeometry(0.45, 0.6, 0.45), new THREE.MeshLambertMaterial(), 420);
+    const tmp = new THREE.Object3D(), col = new THREE.Color();
+    for (let i = 0; i < 420; i++) {
+      const row = i % 6, x = (Math.random() - 0.5) * track.S * 1.2;
+      tmp.position.set(x, 1.9 + row * 1.6, p.z + row * 3 - 0.6); tmp.updateMatrix(); fans.setMatrixAt(i, tmp.matrix);
+      fans.setColorAt(i, col.setHSL(Math.random(), 0.45, 0.35 + Math.random() * 0.35));
+    }
+    scene.add(fans);
+    // バック側の小さいスタンドと、照明の塔
+    const q = track.at(track.S + track.C + track.S / 2 - track.phase, TW + 26);
+    for (let k = 0; k < 3; k++) {
+      const b2 = new THREE.Mesh(new THREE.BoxGeometry(track.S * 0.9, 1.4, 3), new THREE.MeshLambertMaterial({ color: k % 2 ? '#64748b' : '#94a3b8' }));
+      b2.position.set(0, 0.7 + k * 1.4, q.z - k * 3); scene.add(b2);
+    }
+    for (const [dx, dz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+      const x = dx * (track.S / 2 + track.R + 22), z = dz * (track.R + 22);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 34, 8), new THREE.MeshLambertMaterial({ color: '#cbd5e1' }));
+      pole.position.set(x, 17, z); scene.add(pole);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 1), new THREE.MeshBasicMaterial({ color: '#fef9c3' }));
+      lamp.position.set(x, 34, z); lamp.lookAt(0, 0, 0); scene.add(lamp);
+    }
+
   }
   // 選手と誘導員
   const riders = new Map();
-  for (const [n] of fr[0].r) { const m = makeRider(THREE, CAR_COLOR[n] ?? '#ccc', n); scene.add(m.g); riders.set(n, m); }
-  const pacer = makeRider(THREE, '#0f172a', null, true); scene.add(pacer.g);
+  for (const [n] of fr[0].r) { const m = makeRider(THREE, CAR_COLOR[n] ?? '#ccc', n); m.g.scale.setScalar(1.15); scene.add(m.g); riders.set(n, m); }
+  const pacer = makeRider(THREE, '#0f172a', null, true); pacer.g.scale.setScalar(1.15); scene.add(pacer.g);
   const basis = new THREE.Matrix4();
-  const place = (obj, d, lane, crank) => {
+  const place = (obj, d, lane, crank, sprint = 0) => {
     const w = laneToW(lane);
     const p = track.at(d, w);
     const fwd = new THREE.Vector3(p.tx, 0, p.tz);
@@ -345,6 +384,12 @@ export async function openTheater({ setup, extra = {} }) {
     const f2 = new THREE.Vector3().crossVectors(right, up).normalize();
     basis.makeBasis(right, up, f2);
     obj.g.quaternion.setFromRotationMatrix(basis);
+    // もがく (立ちこぎ): 自転車を左右に振り、腰が上がる
+    if (sprint > 0) {
+      const roll = Math.sin(crank) * 0.13 * sprint;
+      obj.g.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll));
+    }
+    obj.upper.position.y = 0.07 * sprint;
     obj.g.position.set(p.x, p.y, p.z);
     poseLegs(THREE, obj, crank);
     return p;
@@ -470,13 +515,76 @@ export async function openTheater({ setup, extra = {} }) {
     ctx.globalAlpha = 1;
   };
 
+  // ---- 音: 打鐘の鐘 (ジャン) と歓声。録画にも入るよう、録画用の出口にもつなぐ
+  const sound = (() => {
+    const C = window.AudioContext || window.webkitAudioContext;
+    let ctx = audioCtx;
+    try { if (!ctx && C) ctx = new C(); } catch { ctx = null; }
+    if (!ctx) return { update() {}, stream: null, pause() {}, resume() {}, stop() {}, setOn() {} };
+    ctx.resume?.();
+    const master = ctx.createGain(); master.gain.value = 0.9;
+    const dest = ctx.createMediaStreamDestination ? ctx.createMediaStreamDestination() : null;
+    master.connect(ctx.destination); if (dest) master.connect(dest);
+    // 歓声: ざわめき (ノイズを帯域で絞る) の大きさを場面で変える
+    const len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), ch = buf.getChannelData(0);
+    let last = 0; for (let i = 0; i < len; i++) { last = 0.97 * last + 0.03 * (Math.random() * 2 - 1); ch[i] = last * 6 + (Math.random() * 2 - 1) * 0.15; }
+    const noise = ctx.createBufferSource(); noise.buffer = buf; noise.loop = true;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.6;
+    const crowd = ctx.createGain(); crowd.gain.value = 0;
+    noise.connect(bp); bp.connect(crowd); crowd.connect(master); noise.start();
+    let ringing = false, nextBell = 0, cheered = false, on = true;
+    const strike = at => {
+      [880, 1760, 2640, 3520].forEach((f, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain(), d2 = 0.5 / (i + 1);
+        o.type = i ? 'triangle' : 'sine'; o.frequency.setValueAtTime(f * 1.12, at);
+        g.gain.setValueAtTime(0.16 / (i + 1), at); g.gain.exponentialRampToValueAtTime(0.0001, at + d2);
+        o.connect(g); g.connect(master); o.start(at); o.stop(at + d2 + 0.05);
+      });
+    };
+    return {
+      stream: dest?.stream ?? null,
+      setOn(v) { on = v; master.gain.setTargetAtTime(v ? 0.9 : 0, ctx.currentTime, 0.05); },
+      update(r4, t, running) {
+        if (!running) { crowd.gain.setTargetAtTime(0.02, ctx.currentTime, 0.3); return; }
+        // 打鐘から最終ホームまで鐘を連打
+        ringing = r4 <= 600 && r4 > 400;
+        if (ringing && ctx.currentTime >= nextBell) { strike(ctx.currentTime + 0.01); nextBell = ctx.currentTime + 0.21 / Math.max(0.5, speed); }
+        const lv = r4 > 770 ? 0.05 : r4 > 600 ? 0.08 : r4 > 400 ? 0.13 : r4 > 200 ? 0.2 : r4 > 0 ? 0.32 : 0.22;
+        crowd.gain.setTargetAtTime(lv * (t >= t1 && t < t1 + 3 ? 1.6 : 1), ctx.currentTime, 0.4);
+        bp.frequency.setTargetAtTime(r4 > 200 ? 900 : 1300, ctx.currentTime, 0.5);
+        if (!cheered && t >= t1) { cheered = true; }
+      },
+      reset() { cheered = false; nextBell = 0; },
+      pause() { ctx.suspend?.(); }, resume() { ctx.resume?.(); },
+      stop() { try { noise.stop(); } catch { /* 止まっていればよい */ } if (!audioCtx) ctx.close?.(); else crowd.gain.value = 0; }
+    };
+  })();
+  // ---- 実況の読み上げ (端末の声)。録画には入らない
+  const synth = window.speechSynthesis;
+  let voiceOn = !!synth, soundOn = true;
+  const voice = (() => { try { const vs = synth?.getVoices?.() ?? []; return vs.find(v => /ja/i.test(v.lang) && /Kyoko|Otoya|Hattori|O-Ren|Google/.test(v.name)) ?? vs.find(v => /ja/i.test(v.lang)) ?? null; } catch { return null; } })();
+  const speak = text => {
+    if (!voiceOn || !synth || !text) return;
+    try {
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(text.replace(/\n/g, '、').replace(/[()（）]/g, ' '));
+      u.lang = 'ja-JP'; if (voice) u.voice = voice;
+      u.rate = Math.min(2, 1.18 * Math.max(1, speed)); u.pitch = 1.12; u.volume = 1;
+      synth.speak(u);
+    } catch { /* 読み上げできない端末 */ }
+  };
+
   // ---- 1コマ描く
   let lastNow = performance.now(), raf = 0, rec2 = null, curCap = null, capStart = 0;
+  // ゴール前はスローに (接戦が見えるように)。1着の0.8秒前から、3着が入るまで
+  const t1 = rec.ranking[0]?.t ?? Infinity, t3 = rec.ranking[2]?.t ?? t1;
+  const slowFrom = t1 - 0.8, slowTo = Math.min(t3, t1 + 1.2) + 0.3;
+  const slowAt = t => (t >= slowFrom && t <= slowTo ? 0.35 : 1);
   const tick = now => {
     const dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
     if (playing) {
       if (introLeft > 0) introLeft -= dt;
-      else if (!ended) { playT += dt * speed; if (playT >= lastT) { playT = lastT; ended = true; } }
+      else if (!ended) { playT += dt * speed * slowAt(playT); if (playT >= lastT) { playT = lastT; ended = true; } }
       else endHold += dt;
     }
     const { a, b, k } = frameAt(playT);
@@ -487,33 +595,50 @@ export async function openTheater({ setup, extra = {} }) {
       const rb = bm.get(ra[0]) ?? ra;
       const d = lerp(ra[1], rb[1], k), lane = lerp(ra[2], rb[2], k);
       const m = riders.get(ra[0]);
-      const p = place(m, d, lane, d / 7.2 * Math.PI * 2);
-      pos.push({ n: ra[0], d, p, w: laneToW(lane), v: lerp(ra[3], rb[3], k) });
+      // ギア比約3.9・車輪1周2.1m → 1回転で約8.2m進む
+      const v = lerp(ra[3], rb[3], k);
+      const acc = (rb[3] - ra[3]) * FPS;
+      const sp = Math.max(0, Math.min(1, (acc - 0.35) * 1.6)) * (v > 13 ? 1 : 0);
+      m.sprint = (m.sprint ?? 0) + (sp - (m.sprint ?? 0)) * Math.min(1, dt * 4);
+      const p = place(m, d, lane, d / 8.2 * Math.PI * 2, m.sprint);
+      pos.push({ n: ra[0], d, p, w: laneToW(lane), v });
     }
-    if (a.p) { pacer.g.visible = true; place(pacer, lerp(a.p[0], (b.p ?? a.p)[0], k), lerp(a.p[1], (b.p ?? a.p)[1], k), a.p[0] / 7.2 * Math.PI * 2); }
+    if (a.p) { pacer.g.visible = true; place(pacer, lerp(a.p[0], (b.p ?? a.p)[0], k), lerp(a.p[1], (b.p ?? a.p)[1], k), a.p[0] / 8.2 * Math.PI * 2); }
     else pacer.g.visible = false;
-    // カメラ: 先頭集団を、内側 (芝) の少し高いところから並走して追う。
-    // 位置はバンクに沿った距離でなめらかにし、速さの分だけ前に補正する (遅れて後ろの選手ばかり映らないように)
+    // カメラ1 (ふだん): 9車が全部入るように、内側 (芝) の高いところから集団全体を追う。
+    //   集団の長さに合わせて引き、位置はバンクに沿った距離でなめらかにして、速さの分だけ前に補正する
+    // カメラ2 (ゴール前): バンクの外側・ゴール線の少し先から、内側のゴール線を狙う (接戦が見えるように)
     const order = [...pos].sort((x, y) => y.d - x.d);
-    const lead = order.filter(x => x.d < rec.total + 30).slice(0, 4);
-    const focus = lead.length ? lead : order.slice(0, 4);
-    const dc = focus.reduce((s2, x) => s2 + x.d, 0) / focus.length;
-    const wc = focus.reduce((s2, x) => s2 + x.w, 0) / focus.length;
-    const spd = focus.reduce((s2, x) => s2 + x.v, 0) / focus.length;
+    const leadD = order[0].d;
+    const field = order.filter(x => leadD - x.d < 90 && x.d < rec.total + 25);
+    const all = field.length >= 2 ? field : order;
+    const dMax = all[0].d, dMin = all[all.length - 1].d;
+    const spd = all.reduce((s2, x) => s2 + x.v, 0) / all.length;
     const rem = lerp(a.rem, b.rem, k);
     const rem4 = rem / rec.lapScale;
     const K = 3;
     const sk = 1 - Math.exp(-dt * K * Math.max(1, speed));
-    if (cam.d == null || Math.abs(dc - cam.d) > 60) Object.assign(cam, { d: dc, w: wc, inw: 12, up: 7, back: 9 });
-    cam.d += (dc - cam.d) * sk; cam.w += (wc - cam.w) * sk;
-    const corner = track.bankAt(cam.d) > 0.4;
-    const fin = rem4 < 70 && rem4 > 0;
-    const goal = { inw: fin ? 9 : corner ? 13 : 12, up: fin ? 4.6 : corner ? 8 : 7, back: fin ? -2 : 9 };
-    const so = 1 - Math.exp(-dt * 1.2);
-    for (const key of ['inw', 'up', 'back']) cam[key] += (goal[key] - cam[key]) * so;
-    const cp = track.at(cam.d + spd / K, cam.w);
-    camera.position.set(cp.x - cp.ox * cam.inw - cp.tx * cam.back, cp.y + cam.up, cp.z - cp.oz * cam.inw - cp.tz * cam.back);
-    camera.lookAt(cp.x + cp.tx * 3, cp.y + 0.8, cp.z + cp.tz * 3);
+    const centerD = (dMax + dMin) / 2, span = dMax - dMin;
+    if (cam.d == null || Math.abs(centerD - cam.d) > 60) Object.assign(cam, { d: centerD, span, fin: 0 });
+    cam.d += (centerD - cam.d) * sk; cam.span += (span - cam.span) * (1 - Math.exp(-dt * 1.5));
+    const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect);
+    const dist = Math.max(15, Math.min(70, (cam.span / 2 + 4.5) / half));
+    const elev = THREE.MathUtils.degToRad(19);
+    const cp = track.at(cam.d + spd / K, 3.6);
+    const followPos = new THREE.Vector3(cp.x - cp.ox * dist * Math.cos(elev) - cp.tx * dist * 0.12, cp.y + dist * Math.sin(elev), cp.z - cp.oz * dist * Math.cos(elev) - cp.tz * dist * 0.12);
+    const followLook = new THREE.Vector3(cp.x + cp.tx * 2 + cp.ox * 1.5, cp.y + 1.6, cp.z + cp.tz * 2 + cp.oz * 1.5);
+    // ゴール前のカメラ: 外側の柵の上、ゴール線の6m先から、線の少し手前を見る
+    const finishing = (rem4 < 48 && dMax > rec.total - 60 && playT < t3 + 1.2) || (playT >= t1 - 0.5 && playT < t3 + 1.2);
+    cam.fin = finishing ? 1 : 0; // テレビ中継のように、カメラはパッと切り替える
+    let camPos3 = followPos, camLook3 = followLook;
+    if (cam.fin > 0.01) {
+      const fp = track.at(rec.total + 6, 7.6 + 6);
+      const fl = track.at(Math.max(rec.total - 28, Math.min(rec.total + 10, leadD - 2)), 2.6); // 先頭を追って振り、ゴール線を横切る瞬間を正面に
+      const finPos = new THREE.Vector3(fp.x, fp.y + 4.4, fp.z), finLook = new THREE.Vector3(fl.x, fl.y + 0.7, fl.z);
+      camPos3 = followPos.clone().lerp(finPos, cam.fin); camLook3 = followLook.clone().lerp(finLook, cam.fin);
+      camera.fov = 40 - 12 * cam.fin; camera.updateProjectionMatrix();
+    } else if (camera.fov !== 40) { camera.fov = 40; camera.updateProjectionMatrix(); }
+    camera.position.copy(camPos3); camera.lookAt(camLook3);
     renderer.render(scene, camera);
 
     // 2D
@@ -525,7 +650,8 @@ export async function openTheater({ setup, extra = {} }) {
     // テロップ
     const now2 = playT;
     const cap = [...captions].reverse().find(c => c.t <= now2 + 0.01);
-    if (cap !== curCap) { curCap = cap; capStart = now2; }
+    if (cap !== curCap) { curCap = cap; capStart = now2; if (cap && playing && introLeft <= 0) speak(cap.say ?? cap.text); }
+    sound.update(rem4, playT, playing && introLeft <= 0 && !ended);
     const age = now2 - capStart;
     const showCap = cap && (age < (cap.hold ?? 7) || cap.hold === 99) && introLeft <= 0;
     drawCaption(showCap ? cap.text : introLeft > 0 ? `${title}　まもなく発走` : '', showCap ? Math.min(1, age * 5) : 1);
@@ -538,8 +664,8 @@ export async function openTheater({ setup, extra = {} }) {
 
   // ---- 操作
   const playBtn = root.querySelector('.th-play');
-  const setPlaying = v => { playing = v; playBtn.textContent = v ? '❚❚' : '▶'; playBtn.setAttribute('aria-label', v ? '一時停止' : '再生'); };
-  const restart = () => { playT = startT(); introLeft = 3.2; ended = false; endHold = 0; cam.d = null; curCap = null; setPlaying(true); };
+  const setPlaying = v => { playing = v; playBtn.textContent = v ? '❚❚' : '▶'; playBtn.setAttribute('aria-label', v ? '一時停止' : '再生'); if (v) { sound.resume(); synth?.resume?.(); } else { sound.pause(); synth?.cancel(); } };
+  const restart = () => { playT = startT(); introLeft = 3.2; ended = false; endHold = 0; cam.d = null; curCap = null; sound.reset?.(); synth?.cancel(); setPlaying(true); };
   root.addEventListener('click', e => {
     if (e.target.closest('.th-close')) { close(); return; }
     if (e.target.closest('.th-play')) { if (ended) restart(); else setPlaying(!playing); return; }
@@ -547,7 +673,9 @@ export async function openTheater({ setup, extra = {} }) {
     const sp = e.target.closest('.th-speed');
     if (sp) { speed = speed === 1 ? 2 : speed === 2 ? 0.5 : 1; sp.textContent = `${speed}x`; return; }
     const fb = e.target.closest('.th-from');
-    if (fb) { fromStart = !fromStart; fb.textContent = fromStart ? '最初から' : '見どころから'; captions = buildCaptions(rec, setup, startT()); restart(); return; }
+    if (fb) { fromStart = !fromStart; fb.textContent = fromStart ? '最初から' : '見どころ'; captions = buildCaptions(rec, setup, startT()); restart(); return; }
+    const vb = e.target.closest('.th-voice');
+    if (vb) { soundOn = !soundOn; voiceOn = soundOn && !!synth; sound.setOn(soundOn); if (!voiceOn) synth?.cancel(); vb.textContent = soundOn ? '🔊' : '🔇'; vb.setAttribute('aria-pressed', String(soundOn)); if (soundOn && !synth) msg('この端末は実況の読み上げに対応していません (鐘と歓声だけ鳴ります)'); return; }
     if (e.target.closest('.th-rec')) { rec2 ? stopRecording() : startRecording(); }
   });
   const onKey = e => { if (e.key === 'Escape') close(); if (e.key === ' ') { e.preventDefault(); setPlaying(!playing); } };
@@ -560,22 +688,24 @@ export async function openTheater({ setup, extra = {} }) {
     const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
     const type = types.find(t => MediaRecorder.isTypeSupported?.(t)) ?? '';
     try {
-      rec2 = new MediaRecorder(out.captureStream(FPS), type ? { mimeType: type, videoBitsPerSecond: 6_000_000 } : undefined);
+      const vs = out.captureStream(FPS);
+      const tracks = [...vs.getVideoTracks(), ...(sound.stream?.getAudioTracks() ?? [])];
+      rec2 = new MediaRecorder(new MediaStream(tracks), type ? { mimeType: type, videoBitsPerSecond: 6_000_000 } : undefined);
     } catch { msg('この端末では録画できません'); rec2 = null; return; }
     chunks = [];
     rec2.ondataavailable = ev => { if (ev.data.size) chunks.push(ev.data); };
     rec2.onstop = saveRecording;
     rec2.start(500);
-    root.querySelector('.th-rec').textContent = '■ 止める';
+    root.querySelector('.th-rec').textContent = '■止める';
     root.classList.add('is-rec');
-    msg('録画中… 結果まで再生すると自動で止まります');
+    msg('録画中… (鐘と歓声は入ります。実況の声は端末の仕組み上、動画には入りません)');
     restart();
   }
   function stopRecording() {
     if (!rec2) return;
     const r = rec2; rec2 = null;
     try { r.stop(); } catch { /* 止まっていればよい */ }
-    root.querySelector('.th-rec').textContent = '● 録画';
+    root.querySelector('.th-rec').textContent = '●録画';
     root.classList.remove('is-rec');
   }
   async function saveRecording() {
@@ -593,6 +723,7 @@ export async function openTheater({ setup, extra = {} }) {
 
   function close() {
     stopRecording();
+    synth?.cancel(); sound.stop();
     cancelAnimationFrame(raf);
     document.removeEventListener('keydown', onKey);
     renderer.dispose();

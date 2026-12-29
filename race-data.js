@@ -156,6 +156,26 @@ export function formatLines(lines) {
 
 // 決まり手 (出走表の「逃・捲・差・マ」の回数)
 export const KIMARITE_LABEL = Object.freeze({ nige: '逃', makuri: '捲', sashi: '差', mark: 'マ' });
+// 出走表の文字から、発走時刻・時間帯 (モーニング/デイ/ナイター/ミッドナイト)・距離と周回・みなし直線・カント を読む
+export function raceExtrasOf(src) {
+  const out = {};
+  const st = src.match(/発走(?:予定|時刻)?[^\d\n]{0,4}(\d{1,2})\s*[:：時]\s*(\d{2})/);
+  if (st) out.start = `${st[1].padStart(2, '0')}:${st[2]}`;
+  const kw = src.match(/ミッドナイト|ナイター|モーニング/)?.[0];
+  const h = st ? Number(st[1]) : null;
+  out.session = kw === 'ミッドナイト' || (h != null && (h >= 21 || h < 4)) ? 'midnight'
+    : kw === 'ナイター' || (h != null && h >= 17) ? 'night'
+    : kw === 'モーニング' || (h != null && h < 11) ? 'morning'
+    : h != null ? 'day' : undefined;
+  const dist = src.match(/(\d{3,4})\s*m?\s*[・(（/／ ]\s*(\d)\s*周/);
+  if (dist) { out.distance = Number(dist[1]); out.laps = Number(dist[2]); }
+  const ms = src.match(/みなし直線[^\d\n]{0,4}(\d{2,3}(?:\.\d)?)/);
+  if (ms) out.straight = Number(ms[1]);
+  const cant = src.match(/カント[^\d\n]{0,4}(\d{2}(?:\.\d+)?)/);
+  if (cant) out.cant = Number(cant[1]);
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+}
 export const isGirls = data => !!(data?.girls ?? data?.race?.girls) || data?.race?.grade === 'L'
   || (Array.isArray(data?.riders) && data.riders.length > 0 && data.riders.every(r => normalizeClass(r.class) === 'L1'));
 
@@ -701,7 +721,7 @@ export function parseRaceCardText(text) {
   const missingScore = riders.filter(r => r.score == null).map(r => r.car);
   if (missingScore.length) warnings.push(`競走得点が読めなかった選手: ${missingScore.join(', ')}番 (級班から推定します)`);
   return {
-    data: { race: { venue, raceNo, grade: grade === 'L' ? undefined : grade, girls: grade === 'L' || undefined, kind: raceKindOf({ name: src.match(/準決勝|決勝|予選|特選|選抜|一般/)?.[0] }) ?? undefined }, riders, lines },
+    data: { race: { venue, raceNo, grade: grade === 'L' ? undefined : grade, girls: grade === 'L' || undefined, kind: raceKindOf({ name: src.match(/準決勝|決勝|予選|特選|選抜|一般/)?.[0] }) ?? undefined, ...raceExtrasOf(src) }, riders, lines },
     found: { riders: riders.length, lines: lines.length > 0, venue: !!venue, ex: exCount, linesPredicted },
     warnings
   };

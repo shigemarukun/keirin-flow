@@ -493,5 +493,25 @@ S級特選 9車立て 発走14:16
   check(Math.hypot(a.x - b.x, a.z - b.z) < 1e-6 && c.bank > 0.5 && tr.at(tr.S / 2 - tr.phase, 3).bank < 0.16 && c.y > 0, '3Dのバンク: 1周で元の位置に戻り、コーナーは30°・直線はゆるく傾く');
 }
 
+// ---------- 時間帯・ガールズの実況 ----------
+{
+  const { raceExtrasOf } = await import('./race-data.js');
+  const a = raceExtrasOf('名古屋 9R 発走：23:30 距離：1625m・4周 みなし直線：58.8m');
+  const b = raceExtrasOf('松戸ナイター 7R 発走 19:45');
+  const c = raceExtrasOf('平塚 1R 発走 10:30');
+  check(a.session === 'midnight' && a.distance === 1625 && a.laps === 4 && a.straight === 58.8 && b.session === 'night' && c.session === 'morning',
+    '発走時刻から時間帯 (ミッドナイト・ナイター・モーニング) を読み、距離・周回・みなし直線も読む', JSON.stringify(a));
+  const { simulateReplay, buildCaptions } = await import('./theater.js');
+  const { normalizeRaceSetup } = await import('./race-plan.js');
+  const g = parseRaceCardText('平塚競輪 7R ガールズ\n1 児玉碧衣 L1 福岡 56.20 逃\n2 佐藤水菜 L1 神奈川 58.10 両\n3 尾方真生 L1 福岡 53.00 逃\n4 石井寛子 L1 東京 52.10 追\n5 太田りゆ L1 埼玉 54.30 両\n6 坂口楓華 L1 愛知 52.80 追\n7 柳原真緒 L1 福井 53.50 両').data;
+  const gs = JSON.parse(JSON.stringify(normalizeRaceSetup(toRaceSetup(g))));
+  const rec = simulateReplay(gs);
+  const caps = buildCaptions(rec, gs, 0);
+  check(!caps.some(x => /ブロック|番手|ライン|張る|体を張/.test(x.text)) && caps.some(x => /1着/.test(x.text)) && caps.some(x => /周回は/.test(x.text)),
+    'ガールズの実況には、ブロック・番手・ラインの言葉を出さない (ラインもブロックも無いレース)', caps.slice(0, 2).map(x => x.text).join(' / '));
+  const caps2 = buildCaptions(rec, gs, 0, { readNames: false });
+  check(caps2.every(x => !x.say || !/児玉|佐藤|尾方|石井|太田|坂口|柳原/.test(x.say)) && caps2.some(x => /\d番/.test(x.say ?? '')), '「車番だけで読む」にすると、読み上げに名前を入れない (画面の文字には名前を出す)');
+}
+
 console.log(failures ? `\n${failures}件 失敗` : '\nすべて合格');
 process.exit(failures ? 1 : 0);

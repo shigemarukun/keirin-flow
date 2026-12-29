@@ -206,7 +206,7 @@ export function mountRaceInput(container, { onApply, onLinked, onPasted, onRaces
   const fill = data => {
     extras = {
       riders: Object.fromEntries((data?.riders ?? []).filter(r => r.ex || r.pref || r.meet).map(r => [Number(r.car), { ex: r.ex ?? undefined, pref: r.pref ?? undefined, meet: r.meet ?? undefined }])),
-      race: { kind: data?.race?.kind ?? undefined, name: data?.race?.name ?? undefined }
+      race: { kind: data?.race?.kind ?? undefined, name: data?.race?.name ?? undefined, start: data?.race?.start, session: data?.race?.session, distance: data?.race?.distance, laps: data?.race?.laps, straight: data?.race?.straight, cant: data?.race?.cant }
     };
     const exN = Object.values(extras.riders).filter(x => x.ex).length;
     $('.ri-ex-note').textContent = exN ? `EXデータ: ${exN}人分あり (前受けの動き・千切れやすさ・得意な位置に反映します)` : '';

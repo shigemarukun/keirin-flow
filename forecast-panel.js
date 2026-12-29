@@ -179,7 +179,7 @@ export function mountForecastPanel(container, { onWatch, onLock, getOdds = () =>
         </div>` : ''}
         ${bets ? `<button type="button" class="secondary-btn od-open">${od ? `オッズ ${esc(od.at ?? '')}時点${od.ok === false ? ' ⚠ 怪しい' : ''} (入れ直す)` : 'オッズを入れて、みんなの見立てと比べる'}</button>` : ''}
         <div class="fc-actions">
-          <button type="button" class="primary-btn fc-watch" data-seed="${shown.seed ?? ''}">▶ この展開をコースで見る</button>
+          <button type="button" class="primary-btn fc-watch" data-seed="${shown.seed ?? ''}">▶ この展開を3Dで再生</button>
           <button type="button" class="secondary-btn fc-lock" ${forecast && !state.refining ? '' : 'disabled'}>${state.locked ? '✓ 確定済み' : '予想を確定'}</button>
           ${bets ? '<button type="button" class="secondary-btn ad-copy">買い目をコピー</button>' : ''}
         </div>

@@ -747,3 +747,19 @@ body.sheet-open { overflow: hidden; }
 .od-time { font-size: 16px; padding: 4px 8px; border-radius: 8px; background: #0b1220; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.35); }
 .od-notes { margin: 4px 0 8px 18px; font-size: 0.76rem; color: #cbd5e1; }
 .od-sum { margin-bottom: 10px; }
+
+/* ===== シアター (予想を3Dで再生) ===== */
+body.th-open { overflow: hidden; }
+.th-root { position: fixed; inset: 0; z-index: 200; background: #000; display: flex; align-items: center; justify-content: center; }
+.th-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.th-canvas { height: 100%; width: auto; max-width: 100%; aspect-ratio: 9 / 16; object-fit: contain; display: block; }
+@supports not (aspect-ratio: 9 / 16) { .th-canvas { width: 100%; height: auto; } }
+.th-top { position: absolute; top: max(8px, env(safe-area-inset-top)); right: 8px; z-index: 2; }
+.th-bar { position: absolute; left: 50%; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 6px; z-index: 2; padding: 6px; border-radius: 999px; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px); }
+.th-btn { min-width: 44px; height: 40px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(15, 23, 42, 0.85); color: #f8fafc; font-weight: 800; font-size: 0.82rem; cursor: pointer; white-space: nowrap; }
+.th-close { width: 44px; padding: 0; font-size: 1.3rem; }
+.th-rec { color: #fca5a5; }
+.th-root.is-rec .th-rec { background: #b91c1c; color: #fff; }
+.th-root.is-rec .th-bar .th-btn:not(.th-rec) { opacity: .4; pointer-events: none; }
+.th-msg { position: absolute; left: 0; right: 0; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 58px); text-align: center; color: #fde68a; font-size: 0.8rem; font-weight: 700; text-shadow: 0 1px 3px #000; z-index: 2; pointer-events: none; }
+.th-loading { position: fixed; inset: 0; z-index: 199; display: grid; place-items: center; background: rgba(2, 6, 23, 0.85); color: #e2e8f0; font-weight: 800; }

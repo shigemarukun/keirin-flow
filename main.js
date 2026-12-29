@@ -11,6 +11,7 @@ import { mountGlossary, PHASE_HINT } from './glossary.js';
 import { mountRaceBar } from './race-bar.js';
 import { openLinesEditor } from './lines-editor.js';
 import { openOddsSheet } from './odds-sheet.js';
+import { formationText } from './formation.js';
 
 window.addEventListener('DOMContentLoaded',()=>{
  const aiModel=new AIModel();
@@ -34,8 +35,21 @@ window.addEventListener('DOMContentLoaded',()=>{
   physics.reset();physics.start();
   document.getElementById('bank-container')?.scrollIntoView({behavior:'smooth',block:'start'});
  };
+ // 予想を3Dで再生する (シアター)。seed: AIが走らせた未来のその1回
+ const openTheaterFor=async(seed=null)=>{
+  const loading=document.createElement('div');loading.className='th-loading';loading.textContent='レースを準備しています…';document.body.appendChild(loading);
+  try{
+   const {openTheater}=await import('./theater.js');
+   const st=forecast?.getLast?.()??{};
+   const sc=st.forecast?.scenarios?.[st.sel??0];
+   const bt=st.bets?.types?.[st.betType];
+   const setup=seed==null?baseSetup:withCondition(baseSetup,seed).setup;
+   await openTheater({setup,extra:{scenario:sc?`${sc.label}: ${sc.theme??''}`.replace(/\s+$/,''):'',bets:bt?`${bt.label} ${formationText(bt.tickets.map(t=>t.key),st.betType,Object.keys(baseSetup.riders).map(Number))}`:''}});
+  }catch(err){console.error(err);watchRace(seed);}
+  finally{loading.remove();}
+ };
  mountGlossary();
- const forecast=mountForecastPanel(document.getElementById('forecast-ui'),{onWatch:seed=>watchRace(seed),onLock:()=>results?.lock?.(),
+ const forecast=mountForecastPanel(document.getElementById('forecast-ui'),{onWatch:seed=>openTheaterFor(seed),onLock:()=>results?.lock?.(),
   // オッズ (みんなの見立て): このレースのデータに持たせる。入れても予想は計算し直さない
   getOdds:()=>raceInput?.getData()?.odds??null,
   onOdds:()=>{const d=raceInput.getData();openOddsSheet({cars:(d.riders??[]).map(r=>Number(r.car)),current:d.odds,onSave:o=>{raceInput.setOdds(o);forecast.render();}});}});

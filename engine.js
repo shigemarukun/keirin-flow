@@ -265,6 +265,12 @@ export class PhysicsEngine{
  }
  _updatePacer(dt){
   if(this.pacer.state===PACER_STATE.EXITED)return;
+  // 誘導員は周回が進むにつれて少しずつ速度を上げる (赤板の手前から、離れる場所に向けて)
+  if(this.pacer.state===PACER_STATE.LEADING&&!globalThis.KF_TUNE?.oldPacer){
+   const r4=this.raceClock.remainingDistance/(this.lapScale??1),top=globalThis.KF_TUNE?.pv??11.5,from=globalThis.KF_TUNE?.pf??800,to=this.profile.TRACK_LENGTH>=450?450:650;
+   const k=clamp((from-r4)/Math.max(1,from-to),0,1),want=this.profile.FORMATION_SPEED+(top-this.profile.FORMATION_SPEED)*k;
+   this.pacer.speed+=clamp(want-this.pacer.speed,-.6*dt,.6*dt);
+  }
   this.pacer.distance+=this.pacer.speed*dt;
 
   if(this.pacer.state===PACER_STATE.LEADING&&this._canPacerExit()){

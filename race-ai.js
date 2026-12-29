@@ -25,7 +25,9 @@ const pct = v => `${Math.round(v * 100)}%`;
 // Speeds in m/s. Real keirin: cruising ~14-16, bell ~16-17, sprint ~18-20+.
 export const PACE = Object.freeze({
   RED_BOARD: 770,      // 赤板: pacer-cut moves begin
-  PACER_EXIT_MAX: 640, // pacer always leaves by here
+  PACER_EXIT_MAX: 640, // (以前の動き) pacer always leaves by here
+  PACER_EXIT_ZONE: 650, // 333・400: 最終周回の前の周のバック (2コーナー出口)
+  PACER_EXIT_500: 450,  // 500: 最終周回の前の周の4コーナー出口 (ホーム)
   BELL: 600,
   FINAL_STRAIGHT: 65,  // 最終4コーナーの出口あたり (400バンクの直線は約50m)
   CRUISE: 13.6,
@@ -96,9 +98,21 @@ export class RaceAI {
     this.pacerCut = { cutterNumber: cutter.number, frontNumber: front.number, outcome: null, done: false };
   }
 
+  // 誘導員 (先頭員) が離れる場所は、競技規則で周長ごとに決まっている (誘導切りが決まったかどうかでは離れない):
+  //   333・335・400m: 最終周回の前の周のバック・ストレッチ (2コーナー〜3コーナーの間) に入ったら
+  //   500m:           最終周回の前の周の4コーナー〜最終周回の1コーナーの間のホーム・ストレッチに入ったら
+  // 400バンクに直した残り距離で、バックの入口は約650m・500バンクのホームの入口は約450m
   pacerCanExit(engine) {
-    if (engine.raceClock.remainingDistance / (engine.lapScale ?? 1) <= PACE.PACER_EXIT_MAX) return true;
-    return !!this.pacerCut?.outcome;
+    if (globalThis.KF_TUNE?.oldPacer) { // 以前の動き (比べる用)
+      if (engine.raceClock.remainingDistance / (engine.lapScale ?? 1) <= PACE.PACER_EXIT_MAX) return true;
+      return !!this.pacerCut?.outcome;
+    }
+    const L = engine.profile?.TRACK_LENGTH ?? 400;
+    const rem = engine.raceClock.remainingDistance / (engine.lapScale ?? 1);
+    if (rem <= (L >= 450 ? PACE.PACER_EXIT_500 : (globalThis.KF_TUNE?.ez ?? PACE.PACER_EXIT_ZONE))) return true;
+    // 男子は、選手に追い越されたら審判の指示で誘導をやめて退避する (ガールズは追い越すと失格なので、追い越さない)
+    if (!engine.setup?.rules?.girls && engine.riders.some(r => !r.finished && r.distance > engine.pacer.distance + 0.3)) return true;
+    return false;
   }
 
   // ---------- main entry ----------
@@ -269,7 +283,9 @@ export class RaceAI {
     }
 
     // 1) Pacer phase: the front leader sits behind the pacer.
-    if (engine.pacer.state !== 'EXITED' && isRaceLeader && !cutting) {
+    // 男子は、仕掛けた選手が誘導員を追い越してよい (追い越されたら誘導員は退避する)。ガールズは追い越すと失格
+    const mayPassPacer = !globalThis.KF_TUNE?.oldPacer && !globalThis.KF_TUNE?.noPass && !engine.setup?.rules?.girls && m.struck && rem <= PACE.RED_BOARD;
+    if (engine.pacer.state !== 'EXITED' && isRaceLeader && !cutting && !mayPassPacer) {
       if (pc && pc.frontNumber === rider.number && !pc.outcome) return this._frontResponse(rider, engine, m, pc);
       return { action: ACTION.CONTROL_PACE, speed: Math.max(engine.pacer.speed + (engine.pacer.distance - engine.spacing.start - rider.distance) * .3, 0), lane: TRACK_LANE.INNER, reason: '誘導員の後ろで隊列を維持' };
     }

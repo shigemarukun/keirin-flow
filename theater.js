@@ -9,6 +9,8 @@
 // 再生した画面は、そのまま動画として保存もできる (録画)。
 import { PhysicsEngine } from './engine.js';
 import { shapeFor } from './track.js';
+import { marketTrifecta } from './odds.js';
+import { betHits } from './bets.js';
 
 const STEP = 1 / 120;
 const FPS = 30;
@@ -50,10 +52,20 @@ export function simulateReplay(setup) {
 
 // ---------------------------------------------------------------- バンクの形 (3D)
 // d: 距離 (m) / w: 内側の縁から外への距離 (m)。2Dのコース (ui.js) と同じ位置関係・回る向き
-export function makeTrack(L) {
-  const g = shapeFor(L);
+// straight: みなし直線 (m, 4コーナーの出口からゴールまで) / cant: コーナーの傾き (度)。出走表にあればその場の形に近づける
+export function makeTrack(L, { straight = null, cant = null } = {}) {
+  const g0 = shapeFor(L);
+  const g = { ...g0 };
+  if (straight > 20 && straight < g0.straight * 1.6) {
+    // ゴールまでの距離をみなし直線にし、直線全体はそれより少し長く (周長は変えない: コーナーで調整)
+    g.phase = straight;
+    g.straight = Math.max(g0.straight, straight + 8);
+    g.corner = (L - 2 * g.straight) / 2;
+    g.radius = g.corner / Math.PI;
+  }
   const S = g.straight, R = g.radius, C = g.corner;
-  const BANK_C = 30 * Math.PI / 180, BANK_S = 8 * Math.PI / 180;
+  const cantDeg = cant > 15 && cant < 40 ? cant : L <= 340 ? 32 : L >= 480 ? 28 : 30.5; // 出走表に無ければ、周長ごとのおおよその値
+  const BANK_C = cantDeg * Math.PI / 180, BANK_S = 8 * Math.PI / 180;
   const wrap = d => ((d + g.phase) % L + L) % L;
   // そこの傾き (コーナー30°・直線8°、つなぎ目はなめらかに)
   const bankAt = d => {
@@ -78,88 +90,153 @@ export function makeTrack(L) {
     const b = bankAt(d);
     return { x: x + ox * w, y: w * Math.tan(b), z: z + oz * w, tx, tz, ox, oz, bank: b };
   };
-  return { at, bankAt, S, R, C, L, phase: g.phase };
+  return { at, bankAt, S, R, C, L, phase: g.phase, cant: cantDeg };
 }
 // エンジンの走路位置 (laneOffset) → 内側の縁からの距離 (m)。見やすいよう少し広げる
 export const laneToW = lane => 0.7 + (lane + 18) * 0.085;
 
 // ---------------------------------------------------------------- テロップ (実況)
+// 実況は、そのレースで起きたこと (エンジンの判断の記録と、走った位置の記録) から作る。台本はない。
+// 言い回しは場面ごとに何通りも用意し、レースごとに選ぶ (同じレースを見直したときは同じ実況になる)。
 const KEY = /誘導切り|突っ張|出させ|先行|叩|カマ|捲り|番手|ブロック|牽制|切り替え|踏み合い|タレ|内を突|包まれ|飲み込|競り/;
-const PHRASE = [
-  [/番手捲り/, '番手から捲った！'], [/カマ/, 'カマした！ 一気に先頭へ！'], [/捲り/, '捲りに出た！'],
-  [/突っ張|出させ/, '突っ張る！ 前は譲らない！'], [/誘導切り/, '誘導切りへ！ 前を抑えに行く'], [/叩/, '叩いて前へ！'],
-  [/ブロック|牽制/, '渾身のブロック！'], [/切り替え/, '切り替えた！'], [/踏み合い/, '激しい踏み合い！'],
-  [/内を突/, '内を突いた！'], [/包まれ/, '包まれた！ 行き場がない'], [/飲み込/, '飲み込まれる！'], [/競り/, '番手の競り合い！'],
-  [/タレ/, '力尽きたか…'], [/先行/, '先行態勢！']
+// {n} = 「5番菅野」
+const PHRASES = [
+  [/番手捲り/, ['{n}、番手から捲った！', '{n}が自力で出た！ 番手捲り！', '番手の{n}、我慢できずに前へ！']],
+  [/カマ/, ['{n}、カマした！ 一気に先頭へ！', '{n}がカマす！ 後ろから一気！', '{n}、仕掛けた！ 叩きに行く！']],
+  [/捲り/, ['{n}、捲りに出た！', '外から{n}！ 捲って来た！', '{n}が捲る！ 届くか！']],
+  [/突っ張|出させ/, ['{n}、突っ張る！ 前は譲らない！', '{n}が突っ張った！ 出させない！', '{n}、前を守る！']],
+  [/誘導切り/, ['{n}、誘導切りへ！ 前を抑えに行く', '{n}が上がって前を抑える！', '{n}のラインが前へ動く！']],
+  [/叩/, ['{n}、叩いて前へ！', '{n}が外から叩く！', '{n}、前に出た！']],
+  [/ブロック|牽制/, ['{n}、渾身のブロック！', '{n}が外を張る！', '{n}、体を張って止める！']],
+  [/切り替え/, ['{n}、切り替えた！', '{n}が別の選手の後ろへ！']],
+  [/踏み合い/, ['激しい踏み合い！ {n}も引かない！', '{n}、踏み合いだ！']],
+  [/内を突/, ['{n}、内を突いた！', '{n}がインから伸びる！']],
+  [/包まれ/, ['{n}、包まれた！ 行き場がない', '{n}が詰まった！']],
+  [/飲み込/, ['{n}、飲み込まれる！', '{n}、後ろに沈む！']],
+  [/競り/, ['番手の競り合い！ {n}が仕掛ける', '{n}、番手を取りに行く！']],
+  [/タレ/, ['{n}、力尽きたか…', '{n}の脚が止まった！', '{n}、苦しくなった！']],
+  [/先行/, ['{n}、先行態勢！', '{n}が先頭で風を切る！', '{n}が主導権を取りに行く！']]
 ];
 const surname = n => { const s = String(n ?? '').replace(/\s/g, ''); return s.length <= 3 ? s : s.slice(0, 2); };
+// 決まった乱数 (同じレースなら同じ言い回し)
+const pickBy = (arr, key) => { let h = 2166136261; for (const ch of key) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return arr[Math.abs(h) % arr.length]; };
 
-export function buildCaptions(rec, setup, startT) {
+export function buildCaptions(rec, setup, startT, { readNames = true } = {}) {
   const names = setup?.meta?.names ?? {};
+  const girls = !!setup?.rules?.girls;
   const nm = n => `${n}番${surname(names[n]) || ''}`;
+  const sayNm = n => (readNames ? nm(n) : `${n}番`);
+  const salt = `${rec.frames.length}|${rec.ranking.map(r => r.n).join('')}`;
+  const P = (arr, key) => pickBy(arr, `${salt}|${key}`);
   const out = [];
+  const push = (t, tmpl, n, prio, extra = {}) => out.push({ t, text: tmpl.replaceAll('{n}', n != null ? nm(n) : ''), say: (extra.sayTmpl ?? tmpl).replaceAll('{n}', n != null ? sayNm(n) : ''), prio, ...extra });
   const fr = rec.frames;
   const remAt = i => fr[i].rem / rec.lapScale;
+  const posOf = (i, n) => fr[i].r.find(x => x[0] === n);
   const orderAt = i => fr[i].r.slice().sort((a, b) => b[1] - a[1]).map(x => x[0]);
-  const lineOf = n => (setup.lines ?? []).find(l => l.members.includes(n))?.members ?? [n];
-  const grp = n => lineOf(n).map(nm).join('-');
+  const lines = girls ? [] : (setup.lines ?? []).map(l => l.members).filter(m => m.length >= 2);
+  const lineOf = n => lines.find(l => l.includes(n)) ?? [n];
   // 場面の区切り
   const PH = [[1150, '青板'], [770, '赤板'], [600, '打鐘'], [400, '最終ホーム'], [200, '最終バック'], [100, '4コーナー'], [60, '直線']];
+  const PHT = {
+    青板: ['青板！ 先頭は{n}', '青板通過、前は{n}'],
+    赤板: ['赤板！ ここから動き出す', '赤板！ 各ラインが動く', '赤板通過！ 位置取りが始まる'],
+    打鐘: ['打鐘！ 先頭は{n}', 'ジャンが鳴った！ 前は{n}', '打鐘！ {n}が主導権'],
+    最終ホーム: ['最終ホーム！ {n}が先頭で駆ける', '最終ホーム！ 前は{n}', '残り1周！ 先頭は{n}'],
+    最終バック: ['最終バック！ 先頭は{n}', 'バック！ {n}が先頭！', '最終バック、{n}が逃げる！'],
+    '4コーナー': ['4コーナー！ {n}・{2}・{3}', '4角！ 先頭{n}、続いて{2}'],
+    直線: ['直線勝負！', '直線！ 届くか！', 'さあ直線！']
+  };
+  const PHSAY = { 打鐘: ['さあ打鐘！ 先頭は{n}！', 'ジャン！ 前は{n}！'], 最終ホーム: ['最終ホーム！ 先頭は{n}！'], 最終バック: ['最終バック！ 先頭は{n}！', 'バック！ {n}が先頭！'] };
   let pi = PH.findIndex(([r]) => remAt(0) > r);
   for (let i = 1; i < fr.length; i++) {
     while (pi >= 0 && pi < PH.length && remAt(i) <= PH[pi][0]) {
       const [, ph] = PH[pi];
       const o = orderAt(i);
-      const head = o[0];
-      const text = ph === '青板' ? `青板！ 先頭は${grp(head)}`
-        : ph === '赤板' ? '赤板！ ここから動き出す'
-        : ph === '打鐘' ? `打鐘！ 先頭は${nm(head)}`
-        : ph === '最終ホーム' ? `最終ホーム！ ${nm(head)}が先頭で駆ける`
-        : ph === '最終バック' ? `最終バック！ 先頭は${nm(head)}`
-        : ph === '4コーナー' ? `4コーナー！ ${nm(o[0])}・${nm(o[1])}・${nm(o[2])}`
-        : '直線勝負！';
-      const say = ph === '打鐘' ? `さあ打鐘！ 先頭は${nm(head)}！` : ph === '最終ホーム' ? `最終ホーム！ 先頭は${nm(head)}！` : ph === '最終バック' ? `最終バック！ 先頭は${nm(head)}！` : ph === '直線' ? '直線勝負！' : text;
-      out.push({ t: fr[i].t, text, say, prio: 2, tag: ph });
+      const raw = P(PHT[ph], ph);
+      const tmpl = raw.replaceAll('{2}', nm(o[1])).replaceAll('{3}', nm(o[2]));
+      const sayT = (PHSAY[ph] ? P(PHSAY[ph], `${ph}s`) : raw).replaceAll('{2}', sayNm(o[1])).replaceAll('{3}', sayNm(o[2]));
+      push(fr[i].t, tmpl, o[0], 2, { tag: ph, sayTmpl: sayT });
       pi++;
     }
   }
-  // 仕掛け・ブロックなど (同じ選手の同じ動きは続けて出さない)
+  // 仕掛け・ブロックなど (エンジンの判断の記録から。同じ選手の同じ動きは続けて出さない)
   const seen = new Map();
   for (const l of rec.logs) {
     if (l.n == null || !KEY.test(l.msg)) continue;
-    const ph = PHRASE.find(([re]) => re.test(l.msg));
-    const text = `${nm(l.n)}、${ph ? ph[1] : l.msg.replace(/\s*\(.*?\)\s*$/, '')}`;
-    const k = `${l.n}|${ph?.[1] ?? l.msg}`;
+    if (girls && /ブロック|牽制|番手|競り/.test(l.msg)) continue; // ガールズにブロック・番手はない
+    const ph = PHRASES.find(([re]) => re.test(l.msg));
+    const k = `${l.n}|${ph?.[0] ?? l.msg}`;
     if (seen.has(k) && l.t - seen.get(k) < 12) continue;
     seen.set(k, l.t);
-    out.push({ t: l.t, text, prio: /捲|カマ|番手捲り|ブロック|突っ張/.test(l.msg) ? 1.5 : 1 });
+    push(l.t, ph ? P(ph[1], `${k}|${Math.round(l.t)}`) : `{n}、${l.msg.replace(/\s*\(.*?\)\s*$/, '')}`, l.n, /捲|カマ|番手捲り|ブロック|突っ張/.test(l.msg) ? 1.5 : 1);
+  }
+  // 走った位置の記録から: 誘導員が離れた・先頭が入れ替わった・千切れた
+  let pacerGone = false, lastHead = null, headSince = 0;
+  const chig = new Set();
+  for (let i = 1; i < fr.length; i++) {
+    const f = fr[i];
+    if (!pacerGone && fr[i - 1].p && !f.p) { pacerGone = true; push(f.t, P(['誘導員が離れる！ ここからが勝負！', '誘導員が退避！ レースが動く！'], 'pacer'), null, 1.2); }
+    if (remAt(i) < 800 && remAt(i) > 70) {
+      const head = orderAt(i)[0];
+      if (head !== lastHead) {
+        if (lastHead != null && f.t - headSince > 2.5 && remAt(i) < 700) push(f.t, P(['{n}が先頭に立った！', '{n}、前に出た！ 主導権を奪う！', '先頭が替わった！ {n}！'], `head${head}|${i}`), head, 1.4);
+        lastHead = head; headSince = f.t;
+      }
+    }
+    // 千切れ: ラインの前の選手から10m以上離れ、しかも離れていく (男子のみ・最終周)
+    if (!girls && remAt(i) < 420 && remAt(i) > 40 && i % 6 === 0) {
+      for (const ln of lines) for (let k = 1; k < ln.length; k++) {
+        const fwd = posOf(i, ln[k - 1]), me = posOf(i, ln[k]), me0 = posOf(Math.max(0, i - 15), ln[k]), fw0 = posOf(Math.max(0, i - 15), ln[k - 1]);
+        if (!fwd || !me || chig.has(ln[k]) || fwd[4] || me[4]) continue;
+        const gap = fwd[1] - me[1], gap0 = fw0[1] - me0[1];
+        if (gap > 10 && gap > gap0 + 2) { chig.add(ln[k]); push(f.t, P(['{n}、千切れた！', '{n}が付いていけない！', '{n}、離れてしまった！'], `chig${ln[k]}`), ln[k], 1.3); }
+      }
+    }
   }
   // スタートの並び (再生の最初)
   const si = Math.max(0, fr.findIndex(f => f.t >= startT));
   const o = orderAt(si);
   const groups = [];
-  for (const n of o) { const ln = lineOf(n); const g = groups.find(x => x.includes(n)); if (!g) groups.push(ln.filter(m => o.includes(m)).sort((a, b) => o.indexOf(a) - o.indexOf(b))); }
-  if (groups.length) out.push({ t: startT + 0.2, text: `前は${groups[0].map(nm).join('-')}${groups[1] ? `、${groups[1].map(nm).join('-')}が続く` : ''}`, prio: 3 });
-  // ゴール
+  for (const n of o) { if (groups.some(g => g.includes(n))) continue; groups.push(lineOf(n).filter(m => o.includes(m)).sort((a, b) => o.indexOf(a) - o.indexOf(b))); }
+  if (groups.length) {
+    const g0 = groups[0].map(nm).join('-'), g1 = groups[1]?.map(nm).join('-');
+    const txt = girls ? `周回は${o.slice(0, 3).map(nm).join('・')}の順` : `前は${g0}${g1 ? `、${g1}が続く` : ''}`;
+    out.push({ t: startT + 0.2, text: txt, say: girls ? `周回は${o.slice(0, 3).map(sayNm).join('、')}の順。` : `前は${groups[0].map(sayNm).join('、')}${groups[1] ? `。${groups[1].map(sayNm).join('、')}が続く` : ''}。`, prio: 3 });
+  }
+  // ゴール: 接戦か・突き放したか・直線で逆転したか・ラインで独占したか
   if (rec.ranking.length >= 1) {
     const [a, b, c] = rec.ranking;
-    const close = b && b.t - a.t < 0.08;
-    if (b && b.t - a.t < 0.03) out.push({ t: a.t + 0.02, text: '並んでゴール！ 写真判定…！', say: '並んでゴール！ 写真判定！', prio: 4.5, hold: 1.4 });
-    out.push({ t: a.t + (b && b.t - a.t < 0.03 ? 1.7 : 0.05), text: `${nm(a.n)}、1着でゴール！${rec.kimarite ? ` (${rec.kimarite})` : ''}`, say: close ? `${nm(a.n)}か！ ${nm(b.n)}か！ わずかに${nm(a.n)}！` : `${nm(a.n)}、1着でゴール！`, prio: 4, hold: 2.4 });
-    if (b && c) out.push({ t: a.t + 2.6, text: `1着 ${nm(a.n)}\n2着 ${nm(b.n)}　3着 ${nm(c.n)}`, say: `1着は${nm(a.n)}。2着${nm(b.n)}、3着${nm(c.n)}。`, prio: 4, hold: 99 });
+    const gap = b ? b.t - a.t : 9;
+    const fi = fr.findIndex(f => f.rem / rec.lapScale <= 60);
+    const leadAt60 = fi >= 0 ? orderAt(fi)[0] : a.n;
+    const turned = leadAt60 !== a.n;
+    if (gap < 0.03) out.push({ t: a.t + 0.02, text: '並んでゴール！ 写真判定…！', say: '並んでゴール！ 写真判定！', prio: 4.5, hold: 1.4 });
+    const win = gap < 0.08 ? [`{n}か！ ${b ? nm(b.n) : ''}か！ わずかに{n}！`]
+      : turned ? ['最後の最後で{n}が逆転！', '{n}、ゴール前でとらえた！ 逆転！']
+      : gap > 0.45 ? ['{n}、後続を突き放して圧勝！', '{n}、強い！ 独走でゴール！']
+      : ['{n}、1着でゴール！', '{n}が押し切った！'];
+    const wt = P(win, 'win');
+    out.push({ t: a.t + (gap < 0.03 ? 1.7 : 0.05), text: `${wt.replaceAll('{n}', nm(a.n))}${rec.kimarite ? ` (${rec.kimarite})` : ''}`, say: wt.replaceAll('{n}', sayNm(a.n)).replace(nm(b?.n ?? 0), b ? sayNm(b.n) : ''), prio: 4, hold: 2.4 });
+    if (b && c) {
+      const sweep = !girls && lines.find(l => [a.n, b.n, c.n].every(n => l.includes(n)));
+      const pair = !girls && !sweep && lines.find(l => l.includes(a.n) && l.includes(b.n));
+      const tail = sweep ? `\n${sweep.map(n => `${n}`).join('-')}ラインで上位独占！` : pair ? '\nライン決着！' : '';
+      out.push({ t: a.t + (gap < 0.03 ? 3.5 : 2.6), text: `1着 ${nm(a.n)}\n2着 ${nm(b.n)}　3着 ${nm(c.n)}${tail}`, say: `1着は${sayNm(a.n)}。2着${sayNm(b.n)}、3着${sayNm(c.n)}。${sweep ? 'ラインで上位独占！' : pair ? 'ライン決着！' : ''}`, prio: 4, hold: 99 });
+    }
   }
   out.sort((x, y) => x.t - y.t);
   // 詰まりすぎないように: 1.6秒以内に続くものは、優先度の高い方だけ
   const res = [];
-  for (const c of out) {
-    if (c.t < startT - 0.5) continue;
+  for (const cc of out) {
+    if (cc.t < startT - 0.5) continue;
     const last = res[res.length - 1];
-    if (last && c.t - last.t < 1.6 && (last.hold ?? 0) < 99) {
-      if (c.prio > last.prio) res[res.length - 1] = c;
+    if (last && cc.t - last.t < 1.6 && (last.hold ?? 0) < 99) {
+      if (cc.prio > last.prio) res[res.length - 1] = cc;
       continue;
     }
     if (last?.hold === 99) continue;
-    res.push(c);
+    res.push(cc);
   }
   return res;
 }
@@ -258,14 +335,20 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
   const rec = simulateReplay(setup);
   const names = setup?.meta?.names ?? {};
   const race = setup?.meta?.race ?? {};
-  const track = makeTrack(rec.L);
+  const track = makeTrack(rec.L, { straight: race.straight, cant: race.cant });
+  // 時間帯: ミッドナイト (夜・無観客) / ナイター (夜・観客あり) / 昼
+  const session = race.session ?? 'day';
+  const night = session === 'midnight' || session === 'night';
+  const noCrowd = session === 'midnight';
+  const girls = !!setup?.rules?.girls;
+  let readNames = (() => { try { return localStorage.getItem('keirin-flow:th-names') !== '0'; } catch { return true; } })();
   const fr = rec.frames;
   const remAt = i => fr[i].rem / rec.lapScale;
   // 見どころから: 赤板の少し前 (残り約900m・400バンク換算) から。最初からも選べる
   const hiIdx = Math.max(0, fr.findIndex(f => f.rem / rec.lapScale <= 900));
   let fromStart = false;
   const startT = () => (fromStart ? 0 : fr[hiIdx].t);
-  let captions = buildCaptions(rec, setup, startT());
+  let captions = buildCaptions(rec, setup, startT(), { readNames });
   const lastT = fr[fr.length - 1].t;
 
   // ---- 画面 (DOM)
@@ -279,25 +362,28 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
       <button type="button" class="th-btn th-restart" aria-label="最初から">↺</button>
       <button type="button" class="th-btn th-speed">1x</button>
       <button type="button" class="th-btn th-from">見どころ</button>
-      <button type="button" class="th-btn th-voice" aria-pressed="true" aria-label="実況と音">🔊</button>
+      <button type="button" class="th-btn th-voice" aria-pressed="true" aria-label="実況と音">🔊名前</button>
       <button type="button" class="th-btn th-rec">●録画</button>
     </div>
     <p class="th-msg" role="status"></p>`;
   document.body.appendChild(root);
   document.body.classList.add('th-open');
   const out = root.querySelector('.th-canvas');
+  root.querySelector('.th-voice').textContent = readNames ? '🔊名前' : '🔊車番';
   const ctx = out.getContext('2d');
   const msg = t => { root.querySelector('.th-msg').textContent = t ?? ''; };
 
   // ---- 3D
   const glCanvas = document.createElement('canvas');
-  const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, powerPreference: 'high-performance' });
+  // 描く大きさ (重い端末では自動で下げる)
+  let quality = 1;
   renderer.setPixelRatio(1); renderer.setSize(W, VIEW.h, false);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#9fc4e8');
-  scene.fog = new THREE.Fog('#b9d3ea', 120, 340);
-  scene.add(new THREE.HemisphereLight('#ffffff', '#6b8e5a', 1.15));
-  const sun = new THREE.DirectionalLight('#fff7e6', 1.1); sun.position.set(60, 120, 40); scene.add(sun);
+  scene.background = new THREE.Color(night ? '#060b1c' : '#9fc4e8');
+  scene.fog = new THREE.Fog(night ? '#0a1124' : '#b9d3ea', night ? 160 : 120, night ? 420 : 340);
+  scene.add(new THREE.HemisphereLight(night ? '#cfe0ff' : '#ffffff', night ? '#1a2a1a' : '#6b8e5a', night ? 0.75 : 1.15));
+  const sun = new THREE.DirectionalLight(night ? '#f1f5ff' : '#fff7e6', night ? 1.25 : 1.1); sun.position.set(night ? 20 : 60, 120, 40); scene.add(sun);
   const camera = new THREE.PerspectiveCamera(40, W / VIEW.h, 0.5, 700);
   // 地面
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ color: '#4f7d3a' }));
@@ -352,7 +438,7 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
       tmp.position.set(x, 1.9 + row * 1.6, p.z + row * 3 - 0.6); tmp.updateMatrix(); fans.setMatrixAt(i, tmp.matrix);
       fans.setColorAt(i, col.setHSL(Math.random(), 0.45, 0.35 + Math.random() * 0.35));
     }
-    scene.add(fans);
+    if (!noCrowd) scene.add(fans);
     // バック側の小さいスタンドと、照明の塔
     const q = track.at(track.S + track.C + track.S / 2 - track.phase, TW + 26);
     for (let k = 0; k < 3; k++) {
@@ -399,6 +485,32 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
   // ---- 再生の状態
   let playT = startT(), speed = 1, playing = false, introLeft = 3.2, ended = false, endHold = 0;
   const cam = { d: null };
+  // この決着の配当の目安 (オッズがあれば。3連単は無ければ2車単から推定)
+  const payout = (() => {
+    const od = extra.odds?.odds; if (!od || rec.ranking.length < 3) return null;
+    const [a1, a2, a3] = rec.ranking.slice(0, 3).map(r => r.n);
+    const cars = fr[0].r.map(x => x[0]);
+    // 無い券種は、みんなの見立て (3連単の確率) から推定する
+    const mt = marketTrifecta(od, cars);
+    const pOf = test => Object.entries(mt).reduce((sum, [k, v]) => sum + (test(k.split('-').map(Number)) ? v.p : 0), 0);
+    const est = p => (p > 0 ? Math.max(1, Math.round(0.75 / p * 10) / 10) : null);
+    const sk = arr => [...arr].sort((x, y) => x - y).join('-');
+    const set3 = sk([a1, a2, a3]), set2 = sk([a1, a2]);
+    const real = { trifecta: od.trifecta?.[`${a1}-${a2}-${a3}`], exacta: od.exacta?.[`${a1}-${a2}`], trio: od.trio?.[set3], quinella: od.quinella?.[set2], wide: od.wide?.[set2] };
+    const guess = {
+      trifecta: mt[`${a1}-${a2}-${a3}`]?.odds,
+      exacta: est(pOf(([x, y]) => x === a1 && y === a2)),
+      trio: est(pOf(k => sk(k) === set3)),
+      quinella: est(pOf(([x, y]) => sk([x, y]) === set2)),
+      wide: null
+    };
+    const byType = Object.fromEntries(Object.keys(real).map(k => [k, real[k] ?? guess[k] ?? null]));
+    const fmt = v => (v >= 100 ? `${Math.round(v)}倍` : `${v.toFixed(1)}倍`);
+    const lines = [['3連単', 'trifecta'], ['2車単', 'exacta'], ['3連複', 'trio']].filter(([, k]) => byType[k]).map(([lab, k]) => `${lab} ${fmt(byType[k])}${real[k] ? '' : '(推定)'}`);
+    return lines.length ? { at: extra.odds.at ?? '', lines, byType } : null;
+  })();
+  // 誘導員が離れた時点 (記録上はそこで消えるので、その後の動きはこちらで作る)
+  const pacerExit = (() => { for (let i = 1; i < fr.length; i++) if (fr[i - 1].p && !fr[i].p) return { t: fr[i - 1].t, d: fr[i - 1].p[0], l: fr[i - 1].p[1], v: fr[i - 1].p[2] }; return null; })();
   const frameAt = t => {
     const f = Math.max(0, Math.min(fr.length - 1.001, (t - fr[0].t) * FPS));
     const i = Math.floor(f), k = f - i;
@@ -428,7 +540,8 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, VIEW.y);
     ctx.fillStyle = '#b91c1c'; roundRect(20, 18, W - 40, 62, 8); ctx.fill();
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 3; ctx.stroke();
-    outlined(`KEIRIN FLOW 予想再生  ${title}`, W / 2, 50, fitSize(`KEIRIN FLOW 予想再生  ${title}`, W - 80, 34), '#ffffff', '#7f1d1d');
+    const head = `KEIRIN FLOW 予想再生  ${title}${session === 'midnight' ? ' ミッドナイト' : session === 'night' ? ' ナイター' : ''}${girls ? ' ガールズ' : ''}`;
+    outlined(head, W / 2, 50, fitSize(head, W - 80, 34), '#ffffff', '#7f1d1d');
     ctx.fillStyle = '#0f172a'; roundRect(20, 90, W - 40, 52, 8); ctx.fill(); ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2; ctx.stroke();
     const sub = extra.scenario ? `${extra.scenario}` : 'AIの予想した展開';
     ctx.fillStyle = '#fde047'; ctx.font = `900 ${fitSize(sub, W - 80, 28)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(sub, W / 2, 117);
@@ -500,18 +613,30 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
     ctx.fillStyle = 'rgba(8,16,40,.94)'; roundRect(30, VIEW.y + 40, W - 60, VIEW.h - 80, 14); ctx.fill();
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 3; ctx.stroke();
     outlined(`${title}  着順 (予想の再生)`, W / 2, VIEW.y + 90, fitSize(`${title}  着順 (予想の再生)`, W - 100, 32), '#fde047', '#7f1d1d');
-    rec.ranking.slice(0, 5).forEach((r, i) => {
-      const y = VIEW.y + 160 + i * 66;
-      ctx.fillStyle = i < 3 ? '#1e40af' : '#1e293b'; roundRect(60, y - 26, W - 120, 54, 8); ctx.fill();
+    rec.ranking.slice(0, 3).forEach((r, i) => {
+      const y = VIEW.y + 150 + i * 62;
+      ctx.fillStyle = '#1e40af'; roundRect(60, y - 25, W - 120, 52, 8); ctx.fill();
       ctx.fillStyle = '#fde047'; ctx.font = `900 26px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(`${i + 1}着`, 78, y + 1);
       chip(r.n, 150, y - 18, 36);
       ctx.fillStyle = '#fff'; ctx.font = `800 26px ${FONT}`; ctx.textAlign = 'left'; ctx.fillText(String(names[r.n] ?? `${r.n}番`), 200, y + 1);
     });
-    let y = VIEW.y + 160 + 5 * 66 + 10;
-    ctx.fillStyle = '#e2e8f0'; ctx.font = `700 22px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    if (rec.kimarite) { ctx.fillText(`決まり手: ${rec.kimarite}`, 70, y); y += 36; }
-    if (extra.bets) { ctx.fillStyle = '#fde047'; ctx.font = `800 21px ${FONT}`; wrap(`AIの買い目 ${extra.bets}`, 26).slice(0, 3).forEach(row => { ctx.fillText(row, 70, y); y += 32; }); }
-    ctx.fillStyle = '#94a3b8'; ctx.font = `600 16px ${FONT}`; ctx.fillText('AIが予想した展開の1つを再生したものです (実際の結果ではありません)', 70, VIEW.y + VIEW.h - 64);
+    let y = VIEW.y + 150 + 3 * 62;
+    ctx.fillStyle = '#cbd5e1'; ctx.font = `700 22px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(`4着以下: ${rec.ranking.slice(3).map(r => `${r.n}${surname(names[r.n]) || ''}`).join(' ')}`, 70, y); y += 34;
+    if (rec.kimarite) { ctx.fillStyle = '#e2e8f0'; ctx.font = `700 24px ${FONT}`; ctx.fillText(`決まり手: ${rec.kimarite}`, 70, y); y += 38; }
+    // この決着の配当の目安 (オッズを入れていれば) と、AIの買い目が当たったか
+    const res3 = rec.ranking.slice(0, 3).map(r => r.n);
+    if (payout) {
+      ctx.fillStyle = '#86efac'; ctx.font = `800 24px ${FONT}`;
+      wrap(`この決着の配当 (${payout.at}時点): ${payout.lines.join(' / ')}`, 22).slice(0, 3).forEach(row => { ctx.fillText(row, 70, y); y += 34; });
+    } else { ctx.fillStyle = '#94a3b8'; ctx.font = `600 18px ${FONT}`; ctx.fillText('オッズを入れると、配当の目安も出ます', 70, y); y += 30; }
+    if (extra.betKeys?.keys?.length) {
+      const hit = extra.betKeys.keys.some(k => betHits(extra.betKeys.type, k, res3));
+      const pay = hit && payout?.byType?.[extra.betKeys.type];
+      ctx.fillStyle = hit ? '#fde047' : '#fca5a5'; ctx.font = `900 25px ${FONT}`;
+      wrap(`AIの買い目 ${extra.bets} → ${hit ? `的中！${pay ? ` 払戻の目安 ${Math.round(pay * 100).toLocaleString()}円 (各100円・計${extra.betKeys.keys.length * 100}円)` : ''}` : '外れ'}`, 21).slice(0, 4).forEach(row => { ctx.fillText(row, 70, y); y += 34; });
+    }
+    ctx.fillStyle = '#94a3b8'; ctx.font = `600 16px ${FONT}`; ctx.fillText('AIが予想した展開の1つを再生したものです (実際の結果ではありません)', 70, VIEW.y + VIEW.h - 50);
     ctx.globalAlpha = 1;
   };
 
@@ -549,8 +674,9 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
         // 打鐘から最終ホームまで鐘を連打
         ringing = r4 <= 600 && r4 > 400;
         if (ringing && ctx.currentTime >= nextBell) { strike(ctx.currentTime + 0.01); nextBell = ctx.currentTime + 0.21 / Math.max(0.5, speed); }
-        const lv = r4 > 770 ? 0.05 : r4 > 600 ? 0.08 : r4 > 400 ? 0.13 : r4 > 200 ? 0.2 : r4 > 0 ? 0.32 : 0.22;
-        crowd.gain.setTargetAtTime(lv * (t >= t1 && t < t1 + 3 ? 1.6 : 1), ctx.currentTime, 0.4);
+        // ミッドナイトは無観客: 歓声なし (風の音だけ小さく)
+        const lv = noCrowd ? 0.015 : r4 > 770 ? 0.05 : r4 > 600 ? 0.08 : r4 > 400 ? 0.13 : r4 > 200 ? 0.2 : r4 > 0 ? 0.32 : 0.22;
+        crowd.gain.setTargetAtTime(lv * (!noCrowd && t >= t1 && t < t1 + 3 ? 1.6 : 1), ctx.currentTime, 0.4);
         bp.frequency.setTargetAtTime(r4 > 200 ? 900 : 1300, ctx.currentTime, 0.5);
         if (!cheered && t >= t1) { cheered = true; }
       },
@@ -580,8 +706,15 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
   const t1 = rec.ranking[0]?.t ?? Infinity, t3 = rec.ranking[2]?.t ?? t1;
   const slowFrom = t1 - 0.8, slowTo = Math.min(t3, t1 + 1.2) + 0.3;
   const slowAt = t => (t >= slowFrom && t <= slowTo ? 0.35 : 1);
+  let perfT = 0, perfN = 0;
   const tick = now => {
     const dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
+    // 重い端末では、3Dを描く大きさを自動で下げる (2秒ごとに見直し)
+    perfT += dt; perfN++;
+    if (perfT > 2) {
+      const ms = perfT / perfN * 1000; perfT = 0; perfN = 0;
+      if (ms > 38 && quality > 0.55) { quality = Math.round((quality - 0.15) * 100) / 100; renderer.setSize(Math.round(W * quality), Math.round(VIEW.h * quality), false); }
+    }
     if (playing) {
       if (introLeft > 0) introLeft -= dt;
       else if (!ended) { playT += dt * speed * slowAt(playT); if (playT >= lastT) { playT = lastT; ended = true; } }
@@ -604,7 +737,15 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
       pos.push({ n: ra[0], d, p, w: laneToW(lane), v });
     }
     if (a.p) { pacer.g.visible = true; place(pacer, lerp(a.p[0], (b.p ?? a.p)[0], k), lerp(a.p[1], (b.p ?? a.p)[1], k), a.p[0] / 8.2 * Math.PI * 2); }
-    else pacer.g.visible = false;
+    else {
+      // 誘導員は消さずに、内側へ下がりながら速度を落として離れていく (4秒)
+      const ex = pacerExit && playT - pacerExit.t;
+      if (pacerExit && ex >= 0 && ex < 4) {
+        const v = Math.max(4, pacerExit.v - 2.2 * ex);
+        const d = pacerExit.d + (pacerExit.v + v) / 2 * ex;
+        pacer.g.visible = true; place(pacer, d, pacerExit.l - 6 * ex, d / 8.2 * Math.PI * 2);
+      } else pacer.g.visible = false;
+    }
     // カメラ1 (ふだん): 9車が全部入るように、内側 (芝) の高いところから集団全体を追う。
     //   集団の長さに合わせて引き、位置はバンクに沿った距離でなめらかにして、速さの分だけ前に補正する
     // カメラ2 (ゴール前): バンクの外側・ゴール線の少し先から、内側のゴール線を狙う (接戦が見えるように)
@@ -673,9 +814,22 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
     const sp = e.target.closest('.th-speed');
     if (sp) { speed = speed === 1 ? 2 : speed === 2 ? 0.5 : 1; sp.textContent = `${speed}x`; return; }
     const fb = e.target.closest('.th-from');
-    if (fb) { fromStart = !fromStart; fb.textContent = fromStart ? '最初から' : '見どころ'; captions = buildCaptions(rec, setup, startT()); restart(); return; }
+    if (fb) { fromStart = !fromStart; fb.textContent = fromStart ? '最初から' : '見どころ'; captions = buildCaptions(rec, setup, startT(), { readNames }); restart(); return; }
     const vb = e.target.closest('.th-voice');
-    if (vb) { soundOn = !soundOn; voiceOn = soundOn && !!synth; sound.setOn(soundOn); if (!voiceOn) synth?.cancel(); vb.textContent = soundOn ? '🔊' : '🔇'; vb.setAttribute('aria-pressed', String(soundOn)); if (soundOn && !synth) msg('この端末は実況の読み上げに対応していません (鐘と歓声だけ鳴ります)'); return; }
+    if (vb) {
+      // 🔊名前 → 🔊車番 (名前の読み間違いを避ける) → 🔇 の順に切り替え
+      if (soundOn && readNames) readNames = false;
+      else if (soundOn) { soundOn = false; readNames = true; }
+      else soundOn = true;
+      try { localStorage.setItem('keirin-flow:th-names', readNames ? '1' : '0'); } catch { /* 覚えられなくても動く */ }
+      voiceOn = soundOn && !!synth; sound.setOn(soundOn); if (!voiceOn) synth?.cancel();
+      captions = buildCaptions(rec, setup, startT(), { readNames }); curCap = null;
+      vb.textContent = !soundOn ? '🔇' : readNames ? '🔊名前' : '🔊車番';
+      vb.setAttribute('aria-pressed', String(soundOn));
+      msg(!soundOn ? '音を消しました' : readNames ? '実況: 名前で読みます' : '実況: 車番だけで読みます (名前の読み間違いを避ける)');
+      if (soundOn && !synth) msg('この端末は実況の読み上げに対応していません (鐘と歓声だけ鳴ります)');
+      return;
+    }
     if (e.target.closest('.th-rec')) { rec2 ? stopRecording() : startRecording(); }
   });
   const onKey = e => { if (e.key === 'Escape') close(); if (e.key === ' ') { e.preventDefault(); setPlaying(!playing); } };

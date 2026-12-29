@@ -47,7 +47,7 @@ window.addEventListener('DOMContentLoaded',()=>{
    const sc=st.forecast?.scenarios?.[st.sel??0];
    const bt=st.bets?.types?.[st.betType];
    const setup=seed==null?baseSetup:withCondition(baseSetup,seed).setup;
-   await openTheater({setup,audioCtx,extra:{scenario:sc?`${sc.label}: ${sc.theme??''}`.replace(/\s+$/,''):'',bets:bt?`${bt.label} ${formationText(bt.tickets.map(t=>t.key),st.betType,Object.keys(baseSetup.riders).map(Number))}`:''}});
+   await openTheater({setup,audioCtx,extra:{scenario:sc?`${sc.label}: ${sc.theme??''}`.replace(/\s+$/,''):'',bets:bt?`${bt.label} ${formationText(bt.tickets.map(t=>t.key),st.betType,Object.keys(baseSetup.riders).map(Number))}`:'',betKeys:bt?{type:st.betType,keys:bt.tickets.map(t=>t.key)}:null,odds:raceInput?.getData()?.odds??null}});
   }catch(err){console.error(err);watchRace(seed);}
   finally{loading.remove();}
  };

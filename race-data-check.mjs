@@ -213,7 +213,8 @@ check(auto.formation[0][0] === 1, 'AIに隊列を任せると、S回数の多い
   const hiku = story('HIKU'), chudan = story('CHUDAN'), tsu = story('TSUPPARI');
   const bellOrder = x => x.e.recorder.snapshots.bell?.order ?? [];
   check(/後方まで引いて/.test(hiku.text) && bellOrder(hiku).indexOf(1) > bellOrder(hiku).indexOf(4), '「引く」: 前受けが誘導切りを前に入れて、後方まで下げる (打鐘で中団のラインより後ろ)', bellOrder(hiku).join(''));
-  check(/中団を取る/.test(chudan.text) && bellOrder(chudan).indexOf(1) < bellOrder(chudan).indexOf(4), '「中団」: 前受けが誘導切りを前に入れて、その後ろを取る (打鐘で中団)', bellOrder(chudan).join(''));
+  // (実際の競輪: 初手中団のラインは後ろ攻めの上昇に続いて上がり、自分から下げない。前受けが中団を狙っても、中団は初手中団のライン)
+  check(/中団を取る/.test(chudan.text) && bellOrder(chudan).indexOf(4) < bellOrder(chudan).indexOf(1), '「中団」: 前受けが中団を狙っても、上昇に続いた初手中団のラインは下げない (打鐘で中団は4-5、前受けはその後ろ)', bellOrder(chudan).join(''));
   check(/突っ張/.test(tsu.text), '「突っ張る」: 前受けが誘導切りに来た相手を突っ張る');
   // EXデータがある選手は、何通りもの未来で 突っ張る / 引く / 中団 を割合で選び、本線・対抗・波乱が展開ごとに分かれる
   const d = base(); d.riders[0].score = 115; d.riders[0].ex = { tactics: { tsuppari: { s: 5, n: 7 }, kamashi: { s: 3, n: 5 } }, finish: { asLeader: { n: 60, w: { s: 12, n: 60 }, p2: { s: 8, n: 60 }, p3: { s: 6, n: 60 } }, asBante: { n: 3, w: { s: 1, n: 3 }, p2: null, p3: null } } };

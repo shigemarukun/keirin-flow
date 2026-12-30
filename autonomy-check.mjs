@@ -364,13 +364,14 @@ check(fades.length > 0 && fades.every(f => f.ok), '持久力の低い逃げ選�
   check(chigire > 0 && chigire / thirds <= 0.3, '3番手はときどき千切れる (前の踏み出しに遅れて口が空く)', `3番手${thirds}人中${chigire}人`);
 
   // 3番手の強さ: 強い3番手はラインで上位を独占し、弱い3番手は着外になりやすい
-  const third = score => { let top3 = 0; for (let i = 0; i < 8; i++) {
+  // (8レースだと1〜2レースの偶然で差が埋まるので24レースで比べる)
+  const third = score => { let top3 = 0; for (let i = 0; i < 24; i++) {
     const d = { race: { venue: '小倉' }, lines: [[1, 2, 3], [4, 5], [6, 7]], riders: [{ car: 1, score: 114 + i % 3, style: '逃', back: 14 }, { car: 2, score: 110, style: '追' }, { car: 3, score: score + (i % 4) * .5, style: '追' },
       { car: 4, score: 112, style: '両' }, { car: 5, score: 108, style: '追' }, { car: 6, score: 111, style: '両' }, { car: 7, score: 107, style: '追' }] };
     const e = new PhysicsEngine(withCondition(toRaceSetup(d), 800 + i).setup); e.start(); for (let t = 0; t < 150 && !e.riders.every(r => r.finished); t += 1 / 60) e.update(1 / 60);
     if (e.ranking.slice(0, 3).some(r => r.number === 3)) top3++; } return top3; };
   const weak = third(100), strong = third(112);
-  check(strong >= weak + 3, '3番手は強さ次第: 強い3番手は3着に絡み、弱い3番手は着外になりやすい', `3着内 強い${strong}/8 弱い${weak}/8`);
+  check(strong >= weak + 8, '3番手は強さ次第: 強い3番手は3着に絡み、弱い3番手は着外になりやすい', `3着内 強い${strong}/24 弱い${weak}/24`);
 }
 
 console.log(failures ? `\n${failures}件 失敗` : '\nすべて合格');

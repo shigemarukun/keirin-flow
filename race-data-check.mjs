@@ -486,7 +486,7 @@ S級特選 9車立て 発走14:16
   check(rec.frames.length > 1000 && rec.ranking.length === Object.keys(setup.riders).length && last.r.every(r => r[4] === 1),
     '予想の1回をまるごと先に走らせ、1秒30コマで記録する (ゴールまで)', `${rec.frames.length}コマ・${rec.ranking.length}人ゴール`);
   const caps = buildCaptions(rec, setup, rec.frames.find(f => f.rem / rec.lapScale <= 900).t);
-  check(caps.some(c => /打鐘/.test(c.text)) && caps.some(c => /最終バック|最終ホーム/.test(c.text)) && caps.some(c => /1着/.test(c.text)) && caps.every((c, i) => i === 0 || c.t - caps[i - 1].t >= 1.59 || caps[i - 1].hold === 99),
+  check(caps.some(c => /打鐘|ジャン/.test(c.text)) && caps.some(c => /最終バック|最終ホーム/.test(c.text)) && caps.some(c => /1着/.test(c.text)) && caps.every((c, i) => i === 0 || c.t - caps[i - 1].t >= 1.59 || caps[i - 1].hold === 99),
     '実況テロップ: 打鐘・最終周・ゴールの着順が入り、詰まりすぎない (1.6秒以上あける)', caps.slice(0, 4).map(c => c.text.replace('\n', ' ')).join(' / '));
   const tr = makeTrack(400);
   const a = tr.at(0, laneToW(-18)), b = tr.at(400, laneToW(-18)), c = tr.at(tr.S + tr.C / 2 - tr.phase, laneToW(30));

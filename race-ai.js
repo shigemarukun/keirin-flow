@@ -321,14 +321,16 @@ export class RaceAI {
         if (cutTail.distance > rider.distance - U(engine, 3) && (m.chasing || cutTail.speed > rider.speed - .5) && !(settled && m.chasing) && since < 14) {
           if (!m.chasing) { m.chasing = true; m.chaseSince = engine.elapsedTime; }
           // 先に続いた別のライン (4分戦の前の中団など) がいれば、その最後尾に付く (ラインの間に割り込まない)
-          const trains = engine.riders.filter(o => !o.finished && o.lineId && o.lineId !== rider.lineId && (o.lineId === cutter.lineId
+          // (上がったラインの後ろに飛びついた単騎も、その列の一員として後ろに付く)
+          const onTrain = o => o.followTargetNumber && engine.rider(o.followTargetNumber)?.lineId === cutter.lineId && o.laneOffset > TRACK_LANE.INNER + 6;
+          const trains = engine.riders.filter(o => !o.finished && o.lineId !== rider.lineId && (o.lineId === cutter.lineId || onTrain(o)
             || engine.riders.some(x => x.lineId === o.lineId && x.role === ROLE.LEADER && this.mem(x).chasing && !this.mem(x).chaseDone && x.distance > rider.distance)));
           const wheel = trains.filter(o => o.distance > rider.distance + U(engine, 1)).sort((a, b) => a.distance - b.distance)[0] ?? cutTail;
           return { action: ACTION.FOLLOW, followTarget: wheel, lane: wheel.laneOffset,
             reason: `${cutter.number}番の上昇に続いて中団を確保しにいく` };
         }
-        // 中団の取り合い: 前受けのラインが内から同じ位置 (上がったラインの後ろ) に入ってきたら、すぐには下げない。
-        //   外で並んで (外併走) 様子を見て、自力なら外から叩きにいく。そうでなければそこで下げる
+        // 中団の取り合い: 前受けのラインが内から同じ位置 (上がったラインの後ろ) に入ってきても、中団は自分から下げない。
+        //   外で並んで (外併走)、内へ入って取り切るか、外から叩く。決着がつかなければ外併走のまま打鐘を迎える
         if (m.chasing && settled) {
           const holder = engine.riders.filter(o => !o.finished && o.lineId !== rider.lineId && o.lineId !== cutter.lineId
             && o.distance < cutTail.distance && Math.abs(o.distance - rider.distance) < U(engine, 2.5) && o.laneOffset < rider.laneOffset).sort((a, b) => b.distance - a.distance)[0];
@@ -339,10 +341,11 @@ export class RaceAI {
                 reason: `${holder.number}番と中団を取り合い、外で並ぶ` };
             }
             m.heisoDone = true;
-            // 並んだあとの決着 (実際によくある3つ): 力が上なら内の相手をどかして中団を取る / 先行できる脚なら外から叩く / どちらも無理なら下げる
+            // 並んだあとの決着: 中団は自分の位置なので、はっきり力が下でない限り下げずに内へ入って取り切る (前受けの方が引く)。
+            //   はっきり力が下なら、先行できる脚があれば外から叩き、なければそこで初めて下げる
             const T = globalThis.KF_TUNE ?? {};
             const vsHolder = this.strength(rider) - this.strength(holder), vsCutter = this.strength(rider) - this.strength(cutter);
-            if (vsHolder > (T.midTake ?? .03)) {
+            if (vsHolder > (T.midTake ?? -.08)) {
               const hm = this.mem(holder); hm.yieldMidTo = rider.number; hm.yieldMidSince = engine.elapsedTime;
               m.tookMid = true;
               engine.emitDecision({ riderNumber: rider.number, category: 'AI_DECISION', action: ACTION.FOLLOW, message: `${holder.number}番をどかして中団を取る` });
@@ -351,30 +354,18 @@ export class RaceAI {
             if (m.style !== 'OIKOMI' && rider.energy > .6 && vsCutter > (T.midHit ?? 0)) {
               m.strikeAt = Math.max(m.strikeAt ?? 0, rem + 1);
               m.heisoStrike = true;
+            } else {
+              m.heisoHold = holder.number;
+              engine.emitDecision({ riderNumber: rider.number, category: 'AI_DECISION', action: ACTION.FOLLOW, message: `${holder.number}番の外で併走したまま、中団を譲らない` });
             }
           }
-        }
-        // 取り合いに負けて (力でどかせず、叩きにも行かない)、上がったラインの真後ろに入れていなければ、
-        //   外に浮いたまま並び続けずに、横のラインを前に入れて後ろへ下げる
-        if (m.chasing && settled && !m.tookMid && !m.heisoStrike) {
-          const inBehind = cutTail.distance - rider.distance < U(engine, 4.5) && Math.abs(rider.laneOffset - cutTail.laneOffset) < 8;
-          if (!inBehind) {
-            m.dropSince ??= engine.elapsedTime;
-            // 内側で横に並んでいる (前後6m以内の) 他のラインがいなくなるまで、少しずつ下げる
-            const side = engine.riders.filter(o => !o.finished && o.lineId !== rider.lineId && o.lineId !== cutter.lineId
-              && Math.abs(o.distance - rider.distance) < U(engine, 6) && o.laneOffset < rider.laneOffset - 4
-              && !this._retreating(o) && !this.mem(o).hiku && !(o.lineId && engine.riders.some(x => x.lineId === o.lineId && this.mem(x).hiku)));
-            // 横に並んだラインの最後尾 (内の列で自分より後ろにいる選手も含めて) の後ろまで下げる
-            if (side.length) m.dropBehind = engine.riders.filter(o => !o.finished && o.lineId !== rider.lineId && o.lineId !== cutter.lineId
-              && o.laneOffset < rider.laneOffset - 4 && o.distance > rider.distance - U(engine, 15) && o.distance < cutTail.distance).sort((a, b) => a.distance - b.distance)[0]?.number ?? m.dropBehind;
-            const dTail = m.dropBehind ? engine.rider(m.dropBehind) : null;
-            if (dTail && !dTail.finished && rider.distance > dTail.distance - U(engine, 3) && engine.elapsedTime - m.dropSince < 15) {
-              const head = side.length ? side.reduce((a, o) => (o.distance > a.distance ? o : a)) : dTail;
-              return { action: ACTION.YIELD, speed: Math.max(PACE.CRUISE - 3, dTail.speed - 1.5), lane: rider.laneOffset,
-                reason: `中団を取れず、${head.number}番のラインを前に入れて下げる` };
-            }
+          // 外併走で粘る: 内の相手が下げるか、打鐘を過ぎるまで、外に並んだまま中団の位置を守る (自分からは下げない)
+          const hh = m.heisoHold ? engine.rider(m.heisoHold) : null;
+          if (hh && !hh.finished && rem > (globalThis.KF_TUNE?.holdEnd ?? 540) && hh.distance > rider.distance - U(engine, 6) && hh.distance < cutTail.distance) {
+            return { action: ACTION.FOLLOW, followTarget: cutTail, lane: Math.max(rider.laneOffset, hh.laneOffset + 12), reason: `${hh.number}番の外で併走、中団を譲らない`, silent: true };
           }
         }
+        // (中団のラインは、上がったラインの真後ろに入れていなくても自分から下げない。そのまま後ろに付いて内へ寄せる)
         if (m.chasing) m.chaseDone = true;
       }
     }
@@ -517,16 +508,10 @@ export class RaceAI {
     }
     if (ahead) {
       // 内側のすぐ横に他のラインの選手がいる間は、無理に内へ入らずに今の走路で前に付いていく (内へ寄せようとして横の選手と一緒に減速しない)
-      // 中団を取りにいったのに3秒たっても内へ入れない (内の選手も引かない) なら、あきらめてそのラインの後ろへ下げる
+      // 中団を取りにいったのに内へ入れない (内の選手も引かない) ときも、自分からは下げない。外で併走したまま粘る
       if (m.tookMid) {
         const blk = engine.riders.find(o => !o.finished && o.lineId !== rider.lineId && Math.abs(o.distance - rider.distance) < U(engine, 4) && o.laneOffset < rider.laneOffset - 4);
-        if (blk) { m.mergeSince ??= engine.elapsedTime; if (engine.elapsedTime - m.mergeSince > 3) { m.tookMid = false; m.giveWayTo = blk.number; for (const o of engine.riders) { const om = this.mem(o); if (om.yieldMidTo === rider.number) om.yieldMidDone = true; } } } else m.mergeSince = null;
-      }
-      if (m.giveWayTo) {
-        const b0 = engine.rider(m.giveWayTo);
-        const bTail = b0 ? engine.riders.filter(o => !o.finished && o.lineId && o.lineId === b0.lineId).sort((a, b) => a.distance - b.distance)[0] ?? b0 : null;
-        if (bTail && rider.distance > bTail.distance - U(engine, 3)) return { action: ACTION.YIELD, speed: Math.max(PACE.CRUISE - 3, bTail.speed - 1.5), lane: rider.laneOffset, reason: `内に入れず、${b0.number}番のラインの後ろへ下げる` };
-        m.giveWayTo = null;
+        if (blk) { m.mergeSince ??= engine.elapsedTime; if (engine.elapsedTime - m.mergeSince > (globalThis.KF_TUNE?.mergeT ?? 6)) { m.tookMid = false; m.heisoHold = blk.number; for (const o of engine.riders) { const om = this.mem(o); if (om.yieldMidTo === rider.number) om.yieldMidDone = true; } } } else m.mergeSince = null;
       }
       // (中団を取ると決めて内の相手に下げさせているときは、内へ入っていく)
       const insideSide = !m.tookMid && engine.riders.some(o => !o.finished && o.lineId !== rider.lineId && o !== ahead.rider && Math.abs(o.distance - rider.distance) < U(engine, 3) && o.laneOffset < rider.laneOffset - 4);

@@ -374,5 +374,19 @@ check(fades.length > 0 && fades.every(f => f.ok), '持久力の低い逃げ選�
   check(strong >= weak + 8, '3番手は強さ次第: 強い3番手は3着に絡み、弱い3番手は着外になりやすい', `3着内 強い${strong}/24 弱い${weak}/24`);
 }
 
+// ---------- 初手中団のラインは、打鐘までに自分から下げない (実際の競輪にない動き) ----------
+{
+  const { toRaceSetup, SAMPLE_RACE_DATA, parseLines } = await import('./race-data.js');
+  let vol = 0, n = 0;
+  for (const L of ['123/456/789', '789/123/456', '12/345/678/9']) for (let i = 1; i <= 10; i++) {
+    const d = structuredClone(SAMPLE_RACE_DATA); d.lines = parseLines(L);
+    const e = new PhysicsEngine(withCondition(toRaceSetup(d), i).setup); e.start();
+    const mid = e.setup.lines[1].members; let hit = false;
+    for (let t = 0; t < 40 && e.raceClock.remainingDistance > 600; t += 1 / 60) { e.update(1 / 60); if (mid.some(x => ['YIELD', 'RETREAT'].includes(e.rider(x).action))) hit = true; }
+    n++; if (hit) vol++;
+  }
+  check(vol === 0, '初手中団のラインは、後ろ攻めが上がってきても自分から下げない (打鐘まで YIELD・RETREAT なし)', `${vol}/${n}レースで下げた`);
+}
+
 console.log(failures ? `\n${failures}件 失敗` : '\nすべて合格');
 process.exit(failures ? 1 : 0);

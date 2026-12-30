@@ -71,6 +71,9 @@ export class PhysicsEngine{
   this.profile=RACE_PROFILES[this.setup.trackProfile]??RACE_PROFILES.PROFILE_400;
   // 400バンクを基準にした距離の倍率。AIや展開の文章は「400バンクに直した残り距離」で判断する
   this.lapScale=this.profile.TRACK_LENGTH/400;
+  // 計算の時計を実際の時計に直す倍率 (realSpeed・realTime)。S級を1として、A級・チャレンジ・ガールズは少し遅い
+  const CLS={S:1,A:.97,C:.95,L:.93},fam=this.setup.rules?.girls?'L':this.setup.rules?.family;
+  this.clockScale=(T.vs??.87)*(CLS[fam]??1);
   this.totalDistance=this.profile.RACE_DISTANCE;
   this.lineManager=new LineManager(this.setup);
   this.raceClock=new RaceClock(this.profile);
@@ -265,10 +268,10 @@ export class PhysicsEngine{
  }
  _updatePacer(dt){
   if(this.pacer.state===PACER_STATE.EXITED)return;
-  // 誘導員は周回が進むにつれて少しずつ速度を上げる (赤板の手前から、離れる場所に向けて)
-  if(this.pacer.state===PACER_STATE.LEADING&&!globalThis.KF_TUNE?.oldPacer){
-   const r4=this.raceClock.remainingDistance/(this.lapScale??1),top=globalThis.KF_TUNE?.pv??11.5,from=globalThis.KF_TUNE?.pf??800,to=this.profile.TRACK_LENGTH>=450?450:650;
-   const k=clamp((from-r4)/Math.max(1,from-to),0,1),want=this.profile.FORMATION_SPEED+(top-this.profile.FORMATION_SPEED)*k;
+  // 誘導員は赤板から少しずつペースを上げる (周回中の約38km/hから、退避する頃には約45km/hへ)
+  if(this.pacer.state===PACER_STATE.LEADING&&this.mode!==RACE_MODE.TEACHER){
+   const T=globalThis.KF_TUNE??{},r4=this.raceClock.remainingDistance/(this.lapScale??1),to=this.profile.TRACK_LENGTH>=450?450:640;
+   const k=clamp((800-r4)/(800-to),0,1),want=this.profile.FORMATION_SPEED+((T.pv??12.5)-this.profile.FORMATION_SPEED)*k;
    this.pacer.speed+=clamp(want-this.pacer.speed,-.6*dt,.6*dt);
   }
   this.pacer.distance+=this.pacer.speed*dt;
@@ -487,6 +490,11 @@ export class PhysicsEngine{
   rider.acceleration=(rider.speed-prev)/Math.max(dt,1e-6);
  }
 
+ // 実際の時間・速さ: レースの計算 (AIの判断・脚の減り・位置) はそのままで、時計だけを実際の競輪に合わせて読み替える。
+ // 計算の中の1秒 = 実際の 1/speedScale 秒、計算の中の速さ×speedScale = 実際の速さ (どちらで見ても同じ場所・同じ着順)。
+ // これで最終周が約23秒・最高速が70km/h台前半・上がり200mが11秒台になる。ガールズ・A級はクラスの分だけ遅い
+ realSpeed(v){return this.mode===RACE_MODE.TEACHER?v:v*this.clockScale;}
+ realTime(t){return this.mode===RACE_MODE.TEACHER?t:t/this.clockScale;}
  _recordFinish(rider){rider.coastDistance=rider.distance-this.totalDistance;rider.distance=this.totalDistance+rider.coastDistance;rider.finished=true;
   // 写真判定: 同じ計算の刻みでゴールした選手は、線を越えた正確な時刻で着順を決める
   rider.finishTime=this.elapsedTime-(rider.coastDistance/Math.max(rider.speed,1));this.ranking.push({rank:0,number:rider.number,lineId:rider.lineId,time:rider.finishTime,margin:''});}

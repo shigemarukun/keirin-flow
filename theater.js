@@ -24,27 +24,29 @@ const FONT = "'Hiragino Kaku Gothic ProN','Hiragino Sans','Noto Sans JP','Yu Got
 export function simulateReplay(setup) {
   const e = new PhysicsEngine(setup);
   e.start();
+  // 計算の時計を実際の時計に直して記録する (engine.realTime・realSpeed)。コマは実際の時間で1秒30コマ
+  const rt = x => (e.realTime ? e.realTime(x) : x), rv = v => (e.realSpeed ? e.realSpeed(v) : v);
   const frames = [];
   let t = 0, next = 0, after = null;
   const snap = () => ({
-    t: e.elapsedTime,
+    t: rt(e.elapsedTime),
     rem: e.raceClock?.remainingDistance ?? 0,
-    r: e.riders.map(r => [r.number, r.distance, r.laneOffset, r.speed, r.finished ? 1 : 0]),
-    p: e.pacer && e.pacer.state !== 'EXITED' ? [e.pacer.distance, e.pacer.laneOffset, e.pacer.speed] : null,
+    r: e.riders.map(r => [r.number, r.distance, r.laneOffset, rv(r.speed), r.finished ? 1 : 0]),
+    p: e.pacer && e.pacer.state !== 'EXITED' ? [e.pacer.distance, e.pacer.laneOffset, rv(e.pacer.speed)] : null,
     fin: e.ranking.length
   });
-  while (t < 200) {
+  while (rt(t) < 200) {
     e._step(STEP); t += STEP;
-    if (t >= next) { frames.push(snap()); next += 1 / FPS; }
-    if (after == null && e.riders.every(r => r.finished)) after = t;
-    if (after != null && t - after > 4) break;
+    if (rt(t) >= next) { frames.push(snap()); next += 1 / FPS; }
+    if (after == null && e.riders.every(r => r.finished)) after = rt(t);
+    if (after != null && rt(t) - after > 4) break;
   }
   e._finalizeRanking?.();
   let story = null; try { story = e.getStory(); } catch { /* 無くても再生はできる */ }
   return {
     frames,
-    logs: e.decisionLogs.map(l => ({ t: l.time, n: l.riderNumber, msg: l.message, cat: l.category })),
-    ranking: [...e.ranking].sort((a, b) => a.time - b.time).map(r => ({ n: r.number, t: r.time })),
+    logs: e.decisionLogs.map(l => ({ t: rt(l.time), n: l.riderNumber, msg: l.message, cat: l.category })),
+    ranking: [...e.ranking].sort((a, b) => a.time - b.time).map(r => ({ n: r.number, t: rt(r.time) })),
     kimarite: story?.kimarite?.how ?? '',
     L: e.profile.TRACK_LENGTH, total: e.totalDistance, lapScale: e.lapScale ?? 1
   };
@@ -726,8 +728,12 @@ export async function openTheater({ setup, extra = {}, audioCtx = null }) {
     const bm = new Map(b.r.map(x => [x[0], x]));
     for (const ra of a.r) {
       const rb = bm.get(ra[0]) ?? ra;
-      const d = lerp(ra[1], rb[1], k), lane = lerp(ra[2], rb[2], k);
+      const d = lerp(ra[1], rb[1], k), lane0 = lerp(ra[2], rb[2], k);
       const m = riders.get(ra[0]);
+      // 横の動きは、見た目だけ少しなめらかにする (計算の細かい左右のゆれで、ふらついて見えないように)
+      if (m.laneS == null || Math.abs(lane0 - m.laneS) > 14) m.laneS = lane0;
+      else m.laneS += (lane0 - m.laneS) * (1 - Math.exp(-dt * Math.max(1, speed) * 7));
+      const lane = m.laneS;
       // ギア比約3.9・車輪1周2.1m → 1回転で約8.2m進む
       const v = lerp(ra[3], rb[3], k);
       const acc = (rb[3] - ra[3]) * FPS;

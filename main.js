@@ -208,7 +208,8 @@ window.addEventListener('DOMContentLoaded',()=>{
  let lastTime=performance.now();
  const frame=now=>{
   const dt=(now-lastTime)/1000;lastTime=now;
-  physics.update(dt);
+  // 画面の2D再生も実際の競輪の時間で進める (計算の時計 → 実際の時計: engine.clockScale)
+  physics.update(dt*(physics.mode==='TEACHER'?1:(physics.clockScale??1)));
   const state=physics.getState();
   if(state.trackLength&&ui.trackGeometry?.length!==state.trackLength)ui.setTrackLength(state.trackLength);
   ui.updateCamera(state,dt);ui.drawBank();ui.drawRiders(state);ui.updateUI(state);

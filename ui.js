@@ -219,7 +219,7 @@ export class UIRenderer {
     // 選手の丸が重なって団子に見える。先頭の選手は本当の位置に置き、後ろへ順に、
     // 「詰まって付いている車間」だけを広げて描く (離れている車間・千切れはそのままの差で見せる)
     displayDistances(state) {
-        const S = 2.5, tight = 3.4; // 広げる倍率 / 「付いている」とみなす車間 (m)
+        const S = 1.8, tight = 2.6; // 広げる倍率 / 「付いている」とみなす車間 (m) (実際の車間に近づけた。広げすぎると車間が空いて見える)
         const live = state.riders.filter(r => !r.finished).sort((a, b) => b.distance - a.distance);
         const out = new Map(state.riders.filter(r => r.finished).map(r => [r.number, r.distance]));
         let prevTrue = null, prevShown = null;

@@ -353,8 +353,8 @@ export function toRaceSetup(data) {
     // (実データの1着の決まり手: 捲り49% / 逃げ21%)。決まり手の実績が無い選手は、判断を捲り寄りに傾ける
     if (girls && !infoByCar[car].rec) riders[car].styleBias = round2((riders[car].styleBias ?? 0) - (globalThis.KF_TUNE?.gb ?? 0.05));
     // ガールズの仕掛けは男子より少し遅め。ただし実際のレースどおり、打鐘〜最終ホームから先行・叩きが始まる
-    // (以前は全員が残り180mまで待つ形になっていた。検証: 逃げ22/捲り52/差し25・最初の仕掛けは残り約480m・最終周約25.6秒)
-    if (girls) riders[car].strikeLater = globalThis.KF_TUNE?.gs ?? 20;
+    // (以前は全員が残り180mまで待つ形になっていた。検証50レース: 逃げ20/捲り48/差し32・最初の仕掛けは残り約480m・最終周約25.8秒)
+    if (girls) riders[car].strikeLater = globalThis.KF_TUNE?.gs ?? -10;
     const seri = /^SERI:([1-9])$/.exec(tactic ?? '');
     if (seri && !girls) riders[car].seriTarget = Number(seri[1]); // 単騎で、この選手のラインの番手を競る
     if (['TSUPPARI', 'HIKU', 'CHUDAN', 'YIELD'].includes(front)) riders[car].frontResponse = front === 'YIELD' ? 'CHUDAN' : front;

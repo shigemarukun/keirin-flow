@@ -257,7 +257,9 @@ export class PhysicsEngine{
   if(mode===LINE_FOLLOW_MODE.SETTLING){kp=.32;kd=.88;minAccel=-3;maxAccel=3.5;}
   else if(mode===LINE_FOLLOW_MODE.LOCKED_FOLLOW){kp=.38;kd=.94;minAccel=-3.2;maxAccel=3.8;}
   const acceleration=clamp(gapError*kp+relative*kd,minAccel,maxAccel);
-  return clamp(rider.speed+acceleration,0,rider.profile.topSpeed+2.5);
+  // 車間が詰まりすぎても、前の選手より急に大きく遅くはならない (実際は少し脚を緩めて車間を戻す。急ブレーキはしない)
+  const floor=this.mode===RACE_MODE.TEACHER?0:Math.max(0,target.speed-(globalThis.KF_TUNE?.ffl??2.2));
+  return clamp(Math.max(rider.speed+acceleration,Math.min(floor,rider.speed)),0,rider.profile.topSpeed+2.5);
  }
 
  _canPacerExit(){
@@ -331,7 +333,7 @@ export class PhysicsEngine{
   // 周長が違っても「残り2周で使える脚」は同じ: 長いバンクほど1mあたりの脚の減りを小さくする
   // (333バンクはそのまま = 短い直線で逃げが残りやすい。実データでも333は逃げの1着が多い)
   const scaleK=this.lapScale??1;
-  const bankK=this.mode===RACE_MODE.TEACHER?1:scaleK>1?Math.pow(scaleK,-(globalThis.KF_TUNE?.bankE??1)):Math.pow(scaleK,-(globalThis.KF_TUNE?.bank3??1));
+  const bankK=this.mode===RACE_MODE.TEACHER?1:scaleK>1?Math.pow(scaleK,-(globalThis.KF_TUNE?.bankE??.85)):Math.pow(scaleK,-(globalThis.KF_TUNE?.bank3??.8));
   rider.energy=clamp(rider.energy-load*bankK*dt,0,1);
  }
 

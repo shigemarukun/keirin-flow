@@ -268,13 +268,93 @@ export class RaceAI {
       const cutter = engine.rider(pc.cutterNumber);
       const cutTail = engine.riders.filter(o => !o.finished && o.lineId && o.lineId === cutter?.lineId).sort((a, b) => a.distance - b.distance)[0] ?? cutter;
       m.letInSince ??= engine.elapsedTime;
-      if (!cutter || !cutTail || cutTail.distance >= rider.distance + U(engine, 14) || engine.elapsedTime - m.letInSince > 8) {
+      // 中団を取る (引かない) ときは、上がってきたラインの最後尾が前に入ったらすぐその後ろを取る (内を空けすぎると中団のラインに入られる)
+      const room = m.hiku ? 14 : (globalThis.KF_TUNE?.chudanRoom ?? 3);
+      if (!cutter || !cutTail || cutTail.distance >= rider.distance + U(engine, room) || engine.elapsedTime - m.letInSince > 8) {
         m.letInDone = true;
         // 引く: 前に入れたら、そのまま後方まで下げて巻き返しを狙う
         if (m.hiku) { m.gaveUp = true; m.retreatDone = false; m.hikuRetreat = true; }
       }
       else {
-        return { action: ACTION.YIELD, speed: Math.max(PACE.CRUISE - 4, (engine.pacer.state === 'EXITED' ? cutter.speed : Math.min(cutter.speed, engine.pacer.speed + 1)) - 2.5), lane: TRACK_LANE.INNER, reason: `${cutter.number}番のラインを前に入れるため、少し下げて待つ` };
+        return { action: ACTION.YIELD, speed: Math.max(PACE.CRUISE - 3, (engine.pacer.state === 'EXITED' ? cutter.speed : Math.min(cutter.speed, engine.pacer.speed + 1)) - (globalThis.KF_TUNE?.ys ?? 1.8)), lane: TRACK_LANE.INNER, reason: `${cutter.number}番のラインを前に入れるため、少し下げて待つ` };
+      }
+    }
+
+    // 0.4) 中団の取り合いで外の相手に位置を取られたら、そのラインを前に入れて後ろに回る
+    if (m.yieldMidTo && !m.yieldMidDone) {
+      const taker = engine.rider(m.yieldMidTo);
+      const tLine = engine.riders.filter(o => !o.finished && taker && o.lineId && o.lineId === taker.lineId).sort((a, b) => a.distance - b.distance);
+      const tTail = tLine[0] ?? taker;
+      if (taker && tTail && tTail.distance < rider.distance + U(engine, 3) && engine.elapsedTime - m.yieldMidSince < 8) {
+        return { action: ACTION.YIELD, speed: Math.max(PACE.CRUISE - 3, taker.speed - 1.2), lane: TRACK_LANE.INNER, reason: `${taker.number}番に中団を取られ、そのラインを前に入れる` };
+      }
+      m.yieldMidDone = true;
+    }
+    // 0.5) 中団のラインは、後ろ攻めの上昇 (誘導切り) に続いて上がり、中団を守る。
+    //   実際の三分戦: 「スタート中団の選手は後ろ攻めの選手を追走」する。何もせずに前を入れて最後方に下がることはない
+    if (pc?.cutterNumber && pc.cutterNumber !== rider.number && pc.frontNumber !== rider.number && !m.chaseDone && !isRaceLeader && !(globalThis.KF_TUNE?.noChase)) {
+      const cutter = engine.rider(pc.cutterNumber);
+      const cutLine = engine.riders.filter(o => !o.finished && cutter && o.lineId && o.lineId === cutter.lineId).sort((a, b) => a.distance - b.distance);
+      const cutTail = cutLine[0] ?? cutter;
+      // 自分より後ろから上がってきたラインだけ (前受けと自分の間にいたラインは関係ない)
+      m.chaseFrom ??= cutter && cutter.distance < rider.distance ? 'behind' : 'none';
+      if (m.chaseFrom === 'behind' && cutTail && rider.lineId !== cutter.lineId) {
+        const settled = pc.done && cutTail.laneOffset < TRACK_LANE.INNER + 10;
+        const since = engine.elapsedTime - (m.chaseSince ?? engine.elapsedTime);
+        // 上がってくるラインの最後尾が横に来たら、そのまま後ろに付いていく (遅れて追うと前受けに入られる)
+        if (cutTail.distance > rider.distance - U(engine, 3) && (m.chasing || cutTail.speed > rider.speed - .5) && !(settled && m.chasing) && since < 14) {
+          if (!m.chasing) { m.chasing = true; m.chaseSince = engine.elapsedTime; }
+          // 先に続いた別のライン (4分戦の前の中団など) がいれば、その最後尾に付く (ラインの間に割り込まない)
+          const trains = engine.riders.filter(o => !o.finished && o.lineId && o.lineId !== rider.lineId && (o.lineId === cutter.lineId
+            || engine.riders.some(x => x.lineId === o.lineId && x.role === ROLE.LEADER && this.mem(x).chasing && !this.mem(x).chaseDone && x.distance > rider.distance)));
+          const wheel = trains.filter(o => o.distance > rider.distance + U(engine, 1)).sort((a, b) => a.distance - b.distance)[0] ?? cutTail;
+          return { action: ACTION.FOLLOW, followTarget: wheel, lane: wheel.laneOffset,
+            reason: `${cutter.number}番の上昇に続いて中団を確保しにいく` };
+        }
+        // 中団の取り合い: 前受けのラインが内から同じ位置 (上がったラインの後ろ) に入ってきたら、すぐには下げない。
+        //   外で並んで (外併走) 様子を見て、自力なら外から叩きにいく。そうでなければそこで下げる
+        if (m.chasing && settled) {
+          const holder = engine.riders.filter(o => !o.finished && o.lineId !== rider.lineId && o.lineId !== cutter.lineId
+            && o.distance < cutTail.distance && Math.abs(o.distance - rider.distance) < U(engine, 2.5) && o.laneOffset < rider.laneOffset).sort((a, b) => b.distance - a.distance)[0];
+          if (holder && !m.heisoDone) {
+            m.heisoSince ??= engine.elapsedTime;
+            if (engine.elapsedTime - m.heisoSince < (globalThis.KF_TUNE?.heisoT ?? 3)) {
+              return { action: ACTION.FOLLOW, followTarget: cutTail, lane: Math.max(rider.laneOffset, holder.laneOffset + 12),
+                reason: `${holder.number}番と中団を取り合い、外で並ぶ` };
+            }
+            m.heisoDone = true;
+            // 並んだあとの決着 (実際によくある3つ): 力が上なら内の相手をどかして中団を取る / 先行できる脚なら外から叩く / どちらも無理なら下げる
+            const T = globalThis.KF_TUNE ?? {};
+            const vsHolder = this.strength(rider) - this.strength(holder), vsCutter = this.strength(rider) - this.strength(cutter);
+            if (vsHolder > (T.midTake ?? .03)) {
+              const hm = this.mem(holder); hm.yieldMidTo = rider.number; hm.yieldMidSince = engine.elapsedTime;
+              m.tookMid = true;
+              return { action: ACTION.FOLLOW, followTarget: cutTail, lane: TRACK_LANE.INNER, reason: `${holder.number}番をどかして中団を取る` };
+            }
+            if (m.style !== 'OIKOMI' && rider.energy > .6 && vsCutter > (T.midHit ?? 0)) {
+              m.strikeAt = Math.max(m.strikeAt ?? 0, rem + 1);
+              m.heisoStrike = true;
+            }
+          }
+        }
+        // 取り合いに負けて (力でどかせず、叩きにも行かない)、上がったラインの真後ろに入れていなければ、
+        //   外に浮いたまま並び続けずに、横のラインを前に入れて後ろへ下げる
+        if (m.chasing && settled && !m.tookMid && !m.heisoStrike) {
+          const inBehind = cutTail.distance - rider.distance < U(engine, 4.5) && Math.abs(rider.laneOffset - cutTail.laneOffset) < 8;
+          if (!inBehind) {
+            m.dropSince ??= engine.elapsedTime;
+            // 内側で横に並んでいる (前後6m以内の) 他のラインがいなくなるまで、少しずつ下げる
+            const side = engine.riders.filter(o => !o.finished && o.lineId !== rider.lineId && o.lineId !== cutter.lineId
+              && Math.abs(o.distance - rider.distance) < U(engine, 6) && o.laneOffset < rider.laneOffset - 4
+              && !this._retreating(o) && !this.mem(o).hiku && !(o.lineId && engine.riders.some(x => x.lineId === o.lineId && this.mem(x).hiku)));
+            if (side.length && engine.elapsedTime - m.dropSince < 8) {
+              const head = side.reduce((a, o) => (o.distance > a.distance ? o : a));
+              return { action: ACTION.YIELD, speed: Math.max(PACE.CRUISE - 3, Math.min(...side.map(o => o.speed)) - 1.2), lane: rider.laneOffset,
+                reason: `中団を取れず、${head.number}番のラインを前に入れて下げる` };
+            }
+          }
+        }
+        if (m.chasing) m.chaseDone = true;
       }
     }
 
@@ -300,7 +380,7 @@ export class RaceAI {
       for (const o of engine.riders) if (!o.finished && o.lineId !== rider.lineId && (!tail || o.distance < tail.distance)) tail = o;
       if (tail && rider.distance > tail.distance - U(engine, 15) && engine.raceClock.remainingDistance / (engine.lapScale ?? 1) > 300) {
         const front = this._frontRunner(engine);
-        return { action: ACTION.RETREAT, speed: Math.max(7, Math.min(tail.speed, front?.speed ?? tail.speed) - 5.5), lane: TRACK_LANE.OUTSIDE, reason: m.hikuRetreat ? '前受けから後方まで引いて、巻き返しを狙う' : '突っ張られたので外を下げ、後方へ引いて立て直す' };
+        return { action: ACTION.RETREAT, speed: Math.max(globalThis.KF_TUNE?.rf ?? 9.5, Math.min(tail.speed, front?.speed ?? tail.speed) - (globalThis.KF_TUNE?.rd ?? 3.5)), lane: TRACK_LANE.OUTSIDE, reason: m.hikuRetreat ? '前受けから後方まで引いて、巻き返しを狙う' : '突っ張られたので外を下げ、後方へ引いて立て直す' };
       }
       m.retreatDone = true;
     }
@@ -405,7 +485,11 @@ export class RaceAI {
       const tail = this._lineTailAhead(ahead.rider, rider, engine);
       ahead = { rider: tail !== ahead.rider ? tail : this._sticky(rider, tail, engine) };
     }
-    if (ahead) return this._followPlan(ahead.rider, m.gaveUp ? '一度引いて脚を回復。後方から再仕掛けを待つ' : `前のラインの後ろで脚を溜める (仕掛け予定 残${m.strikeAt.toFixed(0)}m)`, { lane: TRACK_LANE.INNER });
+    if (ahead) {
+      // 内側のすぐ横に他のラインの選手がいる間は、無理に内へ入らずに今の走路で前に付いていく (内へ寄せようとして横の選手と一緒に減速しない)
+      const insideSide = engine.riders.some(o => !o.finished && o.lineId !== rider.lineId && o !== ahead.rider && Math.abs(o.distance - rider.distance) < U(engine, 3) && o.laneOffset < rider.laneOffset - 4);
+      return this._followPlan(ahead.rider, m.gaveUp ? '一度引いて脚を回復。後方から再仕掛けを待つ' : `前のラインの後ろで脚を溜める (仕掛け予定 残${m.strikeAt.toFixed(0)}m)`, { lane: insideSide ? rider.laneOffset : TRACK_LANE.INNER });
+    }
     return { action: ACTION.CONTROL_PACE, speed: PACE.CRUISE, lane: TRACK_LANE.INNER, reason: '位置を保つ' };
   }
 
@@ -535,6 +619,17 @@ export class RaceAI {
         const msg = `${front.number}番の踏み出しに遅れて口が空き、千切れる (車間${gap.toFixed(0)}m・残脚${pct(rider.energy)})`;
         engine.emitDecision({ riderNumber: rider.number, category: 'AI_DECISION', action: ACTION.FOLLOW, message: msg });
         return this._followPlan(front, msg, { lane: front.laneOffset });
+      }
+    }
+
+    // 最終周の混戦で、前の味方との間に他のラインの選手が入って1.5秒たったら、取り返しにいかずにその後ろから踏む
+    //   (最後の1周は全員が全開。ラインの間に割り込まれても、下げて入り直す時間はない)
+    if (front && !front.finished && rem < 300 && rem > 30) {
+      const between = this._someoneBetween(rider, front, engine) ? engine.riders.filter(o => !o.finished && o.lineId !== rider.lineId
+        && o.distance > rider.distance && o.distance < front.distance && Math.abs(o.laneOffset - rider.laneOffset) < 11).sort((a, b) => a.distance - b.distance)[0] : null;
+      if (between) m.cutInSince ??= engine.elapsedTime; else m.cutInSince = null;
+      if (between && engine.elapsedTime - m.cutInSince > 1.5) {
+        return this._followPlan(between, `${between.number}番にラインの間へ入られ、その後ろから追い込む`, { lane: between.laneOffset });
       }
     }
 
@@ -690,8 +785,8 @@ export class RaceAI {
 
   _noteFatigue(rider, engine, m, rem) {
     if (m.tiredLogged || rem < 30 || rider.energy > (globalThis.KF_TUNE?.tire ?? .3)) return;
-    if (![ACTION.ATTACK, ACTION.DEFEND, ACTION.FULL_CONTEST, ACTION.CONTROL_PACE, ACTION.FINAL_SPRINT].includes(rider.action)) return;
-    if (engine.positionRank(rider) > 4 && !m.struck) return; // 前の方の選手か、自分から仕掛けた選手 (飲み込まれてからタレることもある)
+    if (![ACTION.ATTACK, ACTION.DEFEND, ACTION.FULL_CONTEST, ACTION.CONTROL_PACE, ACTION.FINAL_SPRINT].includes(rider.action) && !m.struck && !m.stalledOut) return;
+    if (engine.positionRank(rider) > 4 && !m.struck && !m.stalledOut) return; // 前の方の選手か、自分から仕掛けた選手 (飲み込まれてからタレることもある)
     m.tiredLogged = true;
     engine.emitDecision({ riderNumber: rider.number, category: 'FATIGUE', action: ACTION.FADE, message: `脚が一杯になりタレ始める (残脚${pct(rider.energy)}・${rider.speed.toFixed(1)}m/s)` });
   }

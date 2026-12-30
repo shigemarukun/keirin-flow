@@ -416,7 +416,7 @@ export class RaceAI {
     }
 
     // 4) Strike: our planned moment has come (or the race is slipping away).
-    const lead = this._frontRunner(engine);
+    let lead = this._frontRunner(engine);
     const iLead = lead?.number === rider.number;
     const threat = this._incomingAttack(rider, engine);
     // 先頭にいたのに他のラインに前へ出られた = 叩かれた (番手が切り替えを考えるきっかけ)
@@ -427,6 +427,11 @@ export class RaceAI {
     if (iLead) m.wasFront = true;
     else if (lead && lead.distance - rider.distance > engine.spacing.follow) m.wasFront = false;
 
+    // 内で並ばれて合わせきれなかった: 内のまま脚が止まって下がる (外へは出ない)
+    if (m.fadeIn && engine.elapsedTime < m.fadeInUntil && rem > PACE.FINAL_STRAIGHT) {
+      const w = engine.rider(m.fadeIn);
+      return { action: ACTION.FADE, speed: Math.max(PACE.CRUISE, Math.min(rider.speed, (w?.speed ?? rider.speed) - 1.5)), lane: TRACK_LANE.INNER, reason: `${m.fadeIn}番に合わせきれず、内で後退` };
+    }
     // 捲り切れずに下がっている途中: 競った相手のラインの最後尾より後ろに下がるまでは、外のまま下がる (ラインの間に割り込まない)
     if (m.stalledOut && rem > PACE.FINAL_STRAIGHT) {
       const foe = engine.rider(m.stalledBy);
@@ -476,10 +481,14 @@ export class RaceAI {
       // (実際の競輪では、並んだまま何百mも走ることはほとんどない。出切るか、力尽きて下がるか)
       {
         const T = globalThis.KF_TUNE ?? {};
-        const g = lead.distance - rider.distance;
-        const alongside = lead.lineId !== rider.lineId && g > -U(engine, 1) && g < U(engine, 4) && rider.laneOffset > lead.laneOffset + 6;
+        // (並んでいる相手: 内側で前後2m以内にいる別ラインの選手。少し前に出たり戻ったりしても「並んだまま」として数える。
+        //  先頭が入れ替わるたびに数え直すと、同じ速さで何百mも並走してしまう)
+        const opp = engine.riders.filter(o => !o.finished && o.number !== rider.number && (!o.lineId || o.lineId !== rider.lineId)
+          && Math.abs(o.distance - rider.distance) < U(engine, 6) && o.laneOffset < rider.laneOffset - 6).sort((a, b) => b.distance - a.distance)[0];
+        const alongside = !!opp;
         const dt = Math.min(.1, engine.elapsedTime - (m.stallAt ?? engine.elapsedTime)); m.stallAt = engine.elapsedTime;
-        if (alongside && rider.speed < lead.speed + (T.stv ?? .3)) m.stallT = (m.stallT ?? 0) + dt; else if (!alongside) m.stallT = 0;
+        if (alongside && rider.speed < opp.speed + (T.stv ?? .3)) m.stallT = (m.stallT ?? 0) + dt; else if (!alongside) m.stallT = Math.max(0, (m.stallT ?? 0) - dt * 2);
+        if (opp) lead = opp;
         if ((T.stall ?? 1) && m.stallT > (T.stt ?? 4.5) && rem > PACE.FINAL_STRAIGHT) {
           m.stalledOut = true; m.struck = false; m.stalledBy = lead.number;
           engine.emitDecision({ riderNumber: rider.number, category: 'AI_DECISION', action: ACTION.FADE, message: `${lead.number}番の外に並んだが捲り切れず、外で浮いて後退する (残脚${pct(rider.energy)})` });
@@ -560,10 +569,15 @@ export class RaceAI {
     const T = globalThis.KF_TUNE ?? {};
     const base = rider.profile.frontPlanProbs ?? { TSUPPARI: .1, HIKU: .45, CHUDAN: .45 };
     const d = this.strength(rider) - this.strength(cutter) + (rider.mindset === MINDSET.TSUPPARI ? .06 : 0);
-    const size = engine.lineManager?.linesArray?.().find(l => l.members?.includes(rider.number))?.members?.length ?? (rider.role === ROLE.SOLO ? 1 : 2);
+    const lineSize = x => engine.lineManager?.linesArray?.().find(l => l.members?.includes(x.number))?.members?.length ?? (x.role === ROLE.SOLO ? 1 : 2);
+    const size = lineSize(rider), cutSize = lineSize(cutter);
+    // 実際の競輪: 自分のラインの方がはっきり大きい (例: 5車と2車) と、少ない人数のラインに主導権を渡す理由がないので突っ張る。
+    //   先行型 (逃) の前受けも突っ張りやすい
+    const bigger = Math.max(0, size - cutSize - 1);
+    const senko = this.mem(rider).style === 'SENKO' ? (T.fkSen ?? .5) : 0;
     const u = {
-      TSUPPARI: Math.log(Math.max(.01, base.TSUPPARI ?? .1)) + (T.fkT ?? 10) * d,
-      HIKU: Math.log(Math.max(.01, base.HIKU ?? .45)) + (size >= 3 ? (T.fkL ?? .3) : 0),
+      TSUPPARI: Math.log(Math.max(.01, base.TSUPPARI ?? .1)) + (T.fkT ?? 10) * d + (T.fkS ?? .9) * bigger + senko,
+      HIKU: Math.log(Math.max(.01, base.HIKU ?? .45)) + (size >= 3 && bigger === 0 ? (T.fkL ?? .3) : 0),
       CHUDAN: Math.log(Math.max(.01, base.CHUDAN ?? .45)) - (T.fkC ?? 5) * d + (size <= 1 ? (T.fkL ?? .3) : 0)
     };
     const mx = Math.max(...Object.values(u)), z = Object.values(u).reduce((a, v) => a + Math.exp(v - mx), 0);
@@ -817,8 +831,52 @@ export class RaceAI {
     }
   }
 
+  // 打鐘から先で、先頭の選手とその外に並んだ選手が横に並んだまま (前後2m以内) 3.5秒以上たったら決着させる。
+  //   実際の競輪では、捲りも先行も並んだまま何百mも同じ速さで走ることはない。力 (脚の残りを含む) で上の方が出切り、
+  //   負けた方は外なら浮いて後退、内なら合わせきれずに後ろへ。番手が外へ張っている (牽制) と外の選手は不利
+  _resolveSideBySide(engine) {
+    const rem = engine.raceClock.remainingDistance / (engine.lapScale ?? 1);
+    if (rem > PACE.BELL || rem < PACE.FINAL_STRAIGHT) { this.sideBy = null; return; }
+    const now = engine.elapsedTime, T = globalThis.KF_TUNE ?? {};
+    this.sideBy ??= new Map();
+    const hot = [ACTION.ATTACK, ACTION.FULL_CONTEST, ACTION.DEFEND];
+    const seen = new Set();
+    for (const out of engine.riders) {
+      if (out.finished || !hot.includes(out.action)) continue;
+      const inn = engine.riders.find(o => !o.finished && o !== out && (!o.lineId || o.lineId !== out.lineId) && hot.includes(o.action)
+        && Math.abs(o.distance - out.distance) < U(engine, 6) && o.laneOffset < out.laneOffset - 6 && o.laneOffset > out.laneOffset - 22);
+      if (!inn) continue;
+      // (決着させるのは「先頭の選手」と、その外に並んだ選手だけ。中団や後方の並走は、そのままの動きに任せる)
+      if ((T.sbLead ?? 1) && engine.positionRank(inn) > 1 && engine.positionRank(out) > 1) continue;
+      const key = `${out.number}-${inn.number}`; seen.add(key);
+      // (一度決着した2人は、しばらく決着させ直さない。勝ち負けが行ったり来たりしない)
+      this.sbDone ??= new Map();
+      if (now < (this.sbDone.get(`${out.number}|${inn.number}`) ?? -1) || now < (this.sbDone.get(`${inn.number}|${out.number}`) ?? -1)) continue;
+      const since = this.sideBy.get(key) ?? now; this.sideBy.set(key, since);
+      if (now - since < (T.sbT ?? 3.5)) continue;
+      // 決着: 力 (脚の残りを含む) + 内の有利 + 内の番手が外へ張っていればさらに内が有利
+      const block = engine.riders.some(b => !b.finished && b.lineId && b.lineId === inn.lineId && b.action === ACTION.BLOCK) ? (T.sbBlk ?? .03) : 0;
+      const outWins = this.strength(out) > this.strength(inn) + (T.sbIn ?? .02) + block;
+      const [w, l] = outWins ? [out, inn] : [inn, out];
+      const lm = this.mem(l);
+      if (l === out) {
+        lm.stalledOut = true; lm.struck = false; lm.stalledBy = inn.number; lm.stallT = 0;
+        engine.emitDecision({ riderNumber: out.number, category: 'CONTEST', action: ACTION.FADE, message: `${inn.number}番の外に並んだが出切れず、外で浮いて後退する (残脚${pct(out.energy)})` });
+      } else {
+        lm.beaten = true; lm.yieldTo = out.number; lm.noContestUntil = now + 3; lm.struck = false; lm.fadeIn = out.number; lm.fadeInUntil = now + 6;
+        this.mem(out).mustTakeFront = inn.number;
+        engine.emitDecision({ riderNumber: inn.number, category: 'CONTEST', action: ACTION.FADE, message: `外の${out.number}番に並ばれて合わせきれず、前を明け渡す (残脚${pct(inn.energy)})` });
+      }
+      engine.emitDecision({ riderNumber: w.number, category: 'CONTEST', action: ACTION.ATTACK, message: `${l.number}番との並走を制して前に出る (残脚${pct(w.energy)})` });
+      this.sideBy.delete(key);
+      this.sbDone.set(`${out.number}|${inn.number}`, now + 8);
+    }
+    for (const k of [...this.sideBy.keys()]) if (!seen.has(k)) this.sideBy.delete(k);
+  }
+
   _contestDecision(rider, engine, rem) {
     this._resolveContests(engine);
+    this._resolveSideBySide(engine);
     const c = this.contests.find(x => x.attacker === rider.number || x.defender === rider.number);
     if (!c) return null;
     const isDefender = c.defender === rider.number;

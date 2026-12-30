@@ -335,7 +335,7 @@ export class PhysicsEngine{
   // 周長が違っても「残り2周で使える脚」は同じ: 長いバンクほど1mあたりの脚の減りを小さくする
   // (333バンクはそのまま = 短い直線で逃げが残りやすい。実データでも333は逃げの1着が多い)
   const scaleK=this.lapScale??1;
-  const bankK=this.mode===RACE_MODE.TEACHER?1:scaleK>1?Math.pow(scaleK,-(globalThis.KF_TUNE?.bankE??.95)):Math.pow(scaleK,-(globalThis.KF_TUNE?.bank3??.8));
+  const bankK=this.mode===RACE_MODE.TEACHER?1:scaleK>1?Math.pow(scaleK,-(globalThis.KF_TUNE?.bankE??.95)):Math.pow(scaleK,-(globalThis.KF_TUNE?.bank3??.75));
   rider.energy=clamp(rider.energy-load*bankK*dt,0,1);
  }
 

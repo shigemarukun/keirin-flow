@@ -25,13 +25,13 @@ const pct = v => `${Math.round(v * 100)}%`;
 // Speeds in m/s. Real keirin: cruising ~14-16, bell ~16-17, sprint ~18-20+.
 export const PACE = Object.freeze({
   RED_BOARD: 770,      // 赤板: pacer-cut moves begin
-  PACER_EXIT_MAX: 640, // (以前の動き) pacer always leaves by here
-  PACER_EXIT_ZONE: 650, // 333・400: 最終周回の前の周のバック (2コーナー出口)
-  PACER_EXIT_500: 450,  // 500: 最終周回の前の周の4コーナー出口 (ホーム)
+  PACER_EXIT_MAX: 640, // 333・400: 誰も前に出なくても、最終周回の前の周のバック (退避区間) で離れる
+  PACER_EXIT_500: 450,  // 500: 同じく最終周回の前の周のホーム (退避区間)
+  PACER_PASS_500: 600,  // 500: 誘導員の追い抜き禁止は残り1周半まで (400は残り2周・333は2周半で、どちらも再生の最初から抜いてよい)
   BELL: 600,
   FINAL_STRAIGHT: 65,  // 最終4コーナーの出口あたり (400バンクの直線は約50m)
-  CRUISE: 13.6,
-  BELL_PACE: 15.4
+  CRUISE: globalThis.KF_TUNE?.cru ?? 13.6,
+  BELL_PACE: globalThis.KF_TUNE?.bp ?? 15.4
 });
 
 // 展開としてユーザーが選べる戦法
@@ -98,21 +98,17 @@ export class RaceAI {
     this.pacerCut = { cutterNumber: cutter.number, frontNumber: front.number, outcome: null, done: false };
   }
 
-  // 誘導員 (先頭員) が離れる場所は、競技規則で周長ごとに決まっている (誘導切りが決まったかどうかでは離れない):
-  //   333・335・400m: 最終周回の前の周のバック・ストレッチ (2コーナー〜3コーナーの間) に入ったら
-  //   500m:           最終周回の前の周の4コーナー〜最終周回の1コーナーの間のホーム・ストレッチに入ったら
-  // 400バンクに直した残り距離で、バックの入口は約650m・500バンクのホームの入口は約450m
   pacerCanExit(engine) {
-    if (globalThis.KF_TUNE?.oldPacer) { // 以前の動き (比べる用)
-      if (engine.raceClock.remainingDistance / (engine.lapScale ?? 1) <= PACE.PACER_EXIT_MAX) return true;
-      return !!this.pacerCut?.outcome;
-    }
     const L = engine.profile?.TRACK_LENGTH ?? 400;
     const rem = engine.raceClock.remainingDistance / (engine.lapScale ?? 1);
-    if (rem <= (L >= 450 ? PACE.PACER_EXIT_500 : (globalThis.KF_TUNE?.ez ?? PACE.PACER_EXIT_ZONE))) return true;
-    // 男子は、選手に追い越されたら審判の指示で誘導をやめて退避する (ガールズは追い越すと失格なので、追い越さない)
-    if (!engine.setup?.rules?.girls && engine.riders.some(r => !r.finished && r.distance > engine.pacer.distance + 0.3)) return true;
-    return false;
+    // 誰も前に出なければ、規則の退避区間 (最終周回の前の周のバック。500はホーム) の入口で離れる
+    if (rem <= (L >= 450 ? PACE.PACER_EXIT_500 : PACE.PACER_EXIT_MAX)) return true;
+    // 追い抜き禁止の区間 (400は残り2周・333は残り2周半・500は残り1周半) が終わるまでは離れない
+    if (L >= 450 && rem > PACE.PACER_PASS_500) return false;
+    // 赤板で押さえに来た選手 (誘導切り) が前に出たら、誘導員はそこで退避する
+    if (this.pacerCut?.outcome) return true;
+    // 男子は誘導員を追い抜いてよい (前輪が誘導員の後輪より前に出たら退避の指示)。ガールズは追い抜くと失格なので抜かない
+    return !engine.setup?.rules?.girls && engine.riders.some(r => !r.finished && r.distance > engine.pacer.distance - 0.5 && r.laneOffset > engine.pacer.laneOffset + 6);
   }
 
   // ---------- main entry ----------
@@ -284,7 +280,7 @@ export class RaceAI {
 
     // 1) Pacer phase: the front leader sits behind the pacer.
     // 男子は、仕掛けた選手が誘導員を追い越してよい (追い越されたら誘導員は退避する)。ガールズは追い越すと失格
-    const mayPassPacer = !globalThis.KF_TUNE?.oldPacer && !globalThis.KF_TUNE?.noPass && !engine.setup?.rules?.girls && m.struck && rem <= PACE.RED_BOARD;
+    const mayPassPacer = !engine.setup?.rules?.girls && m.struck && rem <= PACE.RED_BOARD && ((engine.profile?.TRACK_LENGTH ?? 400) < 450 || rem <= PACE.PACER_PASS_500);
     if (engine.pacer.state !== 'EXITED' && isRaceLeader && !cutting && !mayPassPacer) {
       if (pc && pc.frontNumber === rider.number && !pc.outcome) return this._frontResponse(rider, engine, m, pc);
       return { action: ACTION.CONTROL_PACE, speed: Math.max(engine.pacer.speed + (engine.pacer.distance - engine.spacing.start - rider.distance) * .3, 0), lane: TRACK_LANE.INNER, reason: '誘導員の後ろで隊列を維持' };

@@ -64,9 +64,11 @@ export class PhysicsEngine{
   // 自律モードの車間は実際に近い値 (自転車の長さ約1.75m + すき間)。画面では見やすいように広げて描く (ui.js)。
   // unit = 「1台分の車間」の倍率。AIや物理の「前後に何台分」という判断は、すべてこの倍率で伸び縮みする
   const T=globalThis.KF_TUNE??{};
-  const follow=T.spf??2.6;
-  this.spacing=this.mode===RACE_MODE.TEACHER?{min:13.5,follow:17,cutIn:9,start:17}:{min:T.spm??follow*.85,follow,cutIn:T.spc??follow*.62,start:Math.max(3,follow*1.15)};
-  this.unit=this.mode===RACE_MODE.TEACHER?1:this.spacing.follow/7.8;
+  // 実際の追走は前の後輪に前輪がほぼ付く (すき間20〜40cm)。自転車の長さ約1.75m なので、車輪の中心どうしで約2.1m
+  const follow=T.spf??2.15;
+  this.spacing=this.mode===RACE_MODE.TEACHER?{min:13.5,follow:17,cutIn:9,start:17}:{min:T.spm??1.8,follow,cutIn:T.spc??1.6,start:T.sps??2.4};
+  // AIの「何台分」という判断の物差しは、車間を詰める前の値 (2.6m) のまま (仕掛けや捲りの判断の調整を崩さない)
+  this.unit=this.mode===RACE_MODE.TEACHER?1:2.6/7.8;
   this.setup.mode=this.mode;
   this.profile=RACE_PROFILES[this.setup.trackProfile]??RACE_PROFILES.PROFILE_400;
   // 400バンクを基準にした距離の倍率。AIや展開の文章は「400バンクに直した残り距離」で判断する
@@ -333,7 +335,7 @@ export class PhysicsEngine{
   // 周長が違っても「残り2周で使える脚」は同じ: 長いバンクほど1mあたりの脚の減りを小さくする
   // (333バンクはそのまま = 短い直線で逃げが残りやすい。実データでも333は逃げの1着が多い)
   const scaleK=this.lapScale??1;
-  const bankK=this.mode===RACE_MODE.TEACHER?1:scaleK>1?Math.pow(scaleK,-(globalThis.KF_TUNE?.bankE??.85)):Math.pow(scaleK,-(globalThis.KF_TUNE?.bank3??.8));
+  const bankK=this.mode===RACE_MODE.TEACHER?1:scaleK>1?Math.pow(scaleK,-(globalThis.KF_TUNE?.bankE??.95)):Math.pow(scaleK,-(globalThis.KF_TUNE?.bank3??.8));
   rider.energy=clamp(rider.energy-load*bankK*dt,0,1);
  }
 

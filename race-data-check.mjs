@@ -502,16 +502,17 @@ S級特選 9車立て 発走14:16
   const { withCondition } = await import('./forecast.js');
   const base = JSON.parse(JSON.stringify(normalizeRaceSetup(toRaceSetup(SAMPLE_RACE_DATA))));
   const md = a => [...a].sort((x, y) => x - y)[a.length >> 1];
-  const lap = [], agari = [], peak = [], exitRem = [];
+  const lap = [], agari = [], peak = [], exitRem = [], rb = [];
   for (let i = 1; i <= 8; i++) {
     const rec = simulateReplay(withCondition(base, i).setup), F = rec.frames;
     const at = x => F.find(f => f.rem <= x).t;
-    lap.push(rec.ranking[0].t - at(400)); agari.push(rec.ranking[0].t - at(200));
+    lap.push(rec.ranking[0].t - at(400)); agari.push(rec.ranking[0].t - at(200)); rb.push(at(400) - at(780));
     peak.push(Math.max(...F.flatMap(f => f.r.filter(r => !r[4]).map(r => r[3] * 3.6))));
     exitRem.push(F.filter(f => f.p).at(-1).rem);
   }
   check(md(lap) > 21.5 && md(lap) < 25 && md(agari) > 10.8 && md(agari) < 12.5 && md(peak) < 80,
     '3D再生は実際の競輪の時間で進む (S級400: 最終周22〜24秒・上がり200m 11秒台・最高速70km/h台)', `最終周${md(lap).toFixed(1)}秒 上がり${md(agari).toFixed(2)}秒 最高${md(peak).toFixed(0)}km/h`);
+  check(md(rb) > 24.5 && md(rb) < 28.5, '赤板から最終ホームまでも実際の競輪の速さで進む (S級400: 約25〜27秒。周回がゆっくりすぎない)', `赤板→最終HS ${md(rb).toFixed(1)}秒`);
   check(md(exitRem) > 680 && md(exitRem) < 800, '男子は赤板で押さえた選手に誘導員を抜かれたら、そこで誘導員が退避する (残り2周〜1周3/4)', `退避 残り${md(exitRem).toFixed(0)}m`);
   const g = parseRaceCardText('平塚競輪 7R ガールズ\n1 児玉碧衣 L1 福岡 56.20 逃\n2 佐藤水菜 L1 神奈川 58.10 両\n3 尾方真生 L1 福岡 53.00 逃\n4 石井寛子 L1 東京 52.10 追\n5 太田りゆ L1 埼玉 54.30 両\n6 坂口楓華 L1 愛知 52.80 追\n7 柳原真緒 L1 福井 53.50 両').data;
   const gs = JSON.parse(JSON.stringify(normalizeRaceSetup(toRaceSetup(g))));

@@ -97,7 +97,7 @@ export class PhysicsEngine{
    const profile=this.setup.riders[number];
    return {number,globalIndex:index,style:CAR_STYLES[number],profile,mindset:profile.mindset,soloMindset:profile.soloMindset,
     lineId:ctx.lineId,role:ctx.role,linePosition:ctx.linePosition,leaderNumber:ctx.leaderNumber,frontLineMate:ctx.frontLineMate,rearLineMate:ctx.rearLineMate,
-    initialDistance:-14-index*this.spacing.start,distance:-14-index*this.spacing.start,speed:this.profile.FORMATION_SPEED,acceleration:0,laneOffset:-18,action:ACTION.FORMATION,
+    initialDistance:-14-index*this.spacing.start,distance:-14-index*this.spacing.start,speed:this._startSpeed(),acceleration:0,laneOffset:-18,action:ACTION.FORMATION,
     followTargetNumber:null,energy:1,finished:false,finishTime:null,history:[]};
   });
  }
@@ -105,8 +105,8 @@ export class PhysicsEngine{
  reset(setup=null){
   if(setup){this.applyRaceSetup(setup);return;}
   this.isStarted=false;this.elapsedTime=0;this.accumulator=0;this.ranking=[];this.raceEvents=[];this.decisionLogs=[];this.bellRung=false;this.establishedFrontLineId=null;this.settlingLineId=null;this.raceClock.reset();
-  this.pacer={distance:0,speed:this.profile.FORMATION_SPEED,state:PACER_STATE.LEADING,laneOffset:-18,exitProgress:0};
-  for(const r of this.riders){r.distance=r.initialDistance;r.speed=this.profile.FORMATION_SPEED;r.acceleration=0;r.laneOffset=-18;r.action=ACTION.FORMATION;r.followTargetNumber=null;r.energy=1;r.finished=false;r.finishTime=null;r.coastDistance=0;r.boxedBy=null;r.boxedFor=0;r.history=[];r.raceIntent=null;r.laneMotion=null;r.laneVelocity=0;r.visualAngleOffset=0;r.lastDecisionAction=null;r.lastDecisionLogTime=null;}
+  this.pacer={distance:0,speed:this._startSpeed(),state:PACER_STATE.LEADING,laneOffset:-18,exitProgress:0};
+  for(const r of this.riders){r.distance=r.initialDistance;r.speed=this._startSpeed();r.acceleration=0;r.laneOffset=-18;r.action=ACTION.FORMATION;r.followTargetNumber=null;r.energy=1;r.finished=false;r.finishTime=null;r.coastDistance=0;r.boxedBy=null;r.boxedFor=0;r.history=[];r.raceIntent=null;r.laneMotion=null;r.laneVelocity=0;r.visualAngleOffset=0;r.lastDecisionAction=null;r.lastDecisionLogTime=null;}
   this.keirinProtocol.initialize(this,this.prediction);
   this.raceAI.reset();
   this.recorder.reset();
@@ -275,7 +275,7 @@ export class PhysicsEngine{
   // 誘導員は赤板から少しずつペースを上げる (周回中の約38km/hから、退避する頃には約45km/hへ)
   if(this.pacer.state===PACER_STATE.LEADING&&this.mode!==RACE_MODE.TEACHER){
    const T=globalThis.KF_TUNE??{},r4=this.raceClock.remainingDistance/(this.lapScale??1),to=this.profile.TRACK_LENGTH>=450?450:640;
-   const k=clamp((800-r4)/(800-to),0,1),want=this.profile.FORMATION_SPEED+((T.pv??12.5)-this.profile.FORMATION_SPEED)*k;
+   const k=clamp((800-r4)/(800-to),0,1),v0=this._startSpeed(),want=v0+((T.pv??14)-v0)*k;
    this.pacer.speed+=clamp(want-this.pacer.speed,-.6*dt,.6*dt);
   }
   this.pacer.distance+=this.pacer.speed*dt;
@@ -301,7 +301,10 @@ export class PhysicsEngine{
   // 自律モードでは、脚の減りは「実際に出ている速さ(+加速の余裕)」で決める。
   // 前を塞がれて進めないのに、出そうとしている速さの分まで脚を減らすことはない
   const effort=this.mode!==RACE_MODE.TEACHER?Math.min(plan.targetSpeed,rider.speed+(globalThis.KF_TUNE?.eh??2)):plan.targetSpeed;
-  const demand=Math.max(0,effort-this.profile.FORMATION_SPEED)/this.profile.FORMATION_SPEED;
+  // 脚の減り: 一定のペースより速いぶんだけ減る。赤板〜打鐘のペースを実際の速さ (50〜58km/h) にしたので、
+  //   そこで減りすぎないよう「減り始める速さ」と「減り方の幅」を、以前の減り方 (中盤と最後のもがきの比) に合わせてある
+  const T0=globalThis.KF_TUNE??{},Fe=this.mode===RACE_MODE.TEACHER?this.profile.FORMATION_SPEED:(T0.fe??12),Dd=this.mode===RACE_MODE.TEACHER?this.profile.FORMATION_SPEED:(T0.dd??9);
+  const demand=Math.max(0,effort-Fe)/Dd;
   let factor=1;
   if([ACTION.ATTACK,ACTION.LINE_ATTACK,ACTION.CONTEST,ACTION.FULL_CONTEST,ACTION.DEFEND,ACTION.SWITCH_TO_SELF_POWER].includes(plan.action))factor=1.55;
   if(plan.action===ACTION.BLOCK)factor=1.30;
@@ -335,7 +338,7 @@ export class PhysicsEngine{
   // 周長が違っても「残り2周で使える脚」は同じ: 長いバンクほど1mあたりの脚の減りを小さくする
   // (333バンクはそのまま = 短い直線で逃げが残りやすい。実データでも333は逃げの1着が多い)
   const scaleK=this.lapScale??1;
-  const bankK=this.mode===RACE_MODE.TEACHER?1:scaleK>1?Math.pow(scaleK,-(globalThis.KF_TUNE?.bankE??.95)):Math.pow(scaleK,-(globalThis.KF_TUNE?.bank3??.75));
+  const bankK=this.mode===RACE_MODE.TEACHER?1:scaleK>1?Math.pow(scaleK,-(globalThis.KF_TUNE?.bankE??.85)):Math.pow(scaleK,-(globalThis.KF_TUNE?.bank3??.75));
   rider.energy=clamp(rider.energy-load*bankK*dt,0,1);
  }
 
@@ -352,7 +355,9 @@ export class PhysicsEngine{
   // fixed simulation clock and is mapped by cubic smoothstep.
   if(!rider.laneMotion || Math.abs(rider.laneMotion.target-target)>.25){
    const rate=Math.max(.75,plan.laneRate??2.2);
-   const duration=clamp(Math.abs(delta)/(rate*12),.28,1.35);
+   // 横へ動く速さ: 実際の選手は1車分 (約0.7m) 横へ動くのに0.5〜1秒くらいかける (横の速さ 1〜1.5m/s)
+   const T=globalThis.KF_TUNE??{},teach=this.mode===RACE_MODE.TEACHER;
+   const duration=clamp(Math.abs(delta)/(rate*(teach?12:(T.lr??8))),teach?.28:(T.lmin??.28),teach?1.35:(T.lmax??2));
    rider.laneMotion={start:rider.laneOffset,target,elapsed:0,duration};
   }
   const m=rider.laneMotion;
@@ -465,7 +470,8 @@ export class PhysicsEngine{
   const prev=rider.speed;
   const naturalAccel=(rider.profile.baseAcceleration??4)*(.65+.55*rider.profile.acceleration);
   const accelBase=Math.min(plan.maxAccel??naturalAccel,naturalAccel*1.55);
-  const naturalBrake=plan.action===ACTION.RETREAT?2.4:plan.action===ACTION.YIELD?2.0:3.7;
+  // 競輪の自転車にブレーキはない。脚でペダルを押さえて緩めるだけなので、急には遅くならない (実際の時計で1.5〜2m/s²くらいまで)
+  const T_=globalThis.KF_TUNE??{},naturalBrake=this.mode===RACE_MODE.TEACHER?(plan.action===ACTION.RETREAT?2.4:plan.action===ACTION.YIELD?2.0:3.7):(plan.action===ACTION.RETREAT?(T_.brR??1.8):plan.action===ACTION.YIELD?(T_.brY??1.6):plan.action===ACTION.FOLLOW?(T_.brF??3.2):(T_.brN??2.4));
   const braking=Math.min(plan.maxBrake??naturalBrake,4.4);
   if(rider.speed<desired)rider.speed=Math.min(desired,rider.speed+accelBase*dt);
   else rider.speed=Math.max(desired,rider.speed-braking*dt);
@@ -489,7 +495,7 @@ export class PhysicsEngine{
   }
   next=this._resolveExclusiveSlot(rider,next);
   // 前に止められて進めなかった分は、速度も前に合わせて落とす (壁の後ろで空回りしない)
-  if(this.mode!==RACE_MODE.TEACHER&&(globalThis.KF_TUNE?.sc??1)){const moved=Math.max(0,next-rider.distance)/Math.max(dt*geo,1e-6);if(moved<rider.speed-.05)rider.speed=Math.max(moved,rider.speed-6*dt);}
+  if(this.mode!==RACE_MODE.TEACHER&&(globalThis.KF_TUNE?.sc??1)){const moved=Math.max(0,next-rider.distance)/Math.max(dt*geo,1e-6);if(moved<rider.speed-.05)rider.speed=Math.max(moved,rider.speed-(globalThis.KF_TUNE?.scr??6)*dt);}
   rider.distance=Math.max(rider.distance,next);
   rider.acceleration=(rider.speed-prev)/Math.max(dt,1e-6);
  }
@@ -497,6 +503,8 @@ export class PhysicsEngine{
  // 実際の時間・速さ: レースの計算 (AIの判断・脚の減り・位置) はそのままで、時計だけを実際の競輪に合わせて読み替える。
  // 計算の中の1秒 = 実際の 1/speedScale 秒、計算の中の速さ×speedScale = 実際の速さ (どちらで見ても同じ場所・同じ着順)。
  // これで最終周が約23秒・最高速が70km/h台前半・上がり200mが11秒台になる。ガールズ・A級はクラスの分だけ遅い
+ // 再生の始まり (残り2周=赤板の手前) の速さ。実際はこのあたりで誘導員がペースを上げていて40km/h前後
+ _startSpeed(){return this.mode===RACE_MODE.TEACHER?this.profile.FORMATION_SPEED:(globalThis.KF_TUNE?.fs??11.5);}
  realSpeed(v){return this.mode===RACE_MODE.TEACHER?v:v*this.clockScale;}
  realTime(t){return this.mode===RACE_MODE.TEACHER?t:t/this.clockScale;}
  _recordFinish(rider){rider.coastDistance=rider.distance-this.totalDistance;rider.distance=this.totalDistance+rider.coastDistance;rider.finished=true;
